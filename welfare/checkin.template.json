@@ -1,0 +1,53 @@
+{
+  "_comment": "ai-coding-welfare 签到配置模板。字段形态对齐 /opt/newapi-checkin/PROVIDERS.json；未实测通过的站点不要直接合并进线上配置。",
+  "_updated": "2026-11-23",
+  "sites": {
+    "agentrouter": {
+      "origin": "https://agentrouter.org",
+      "checkin_kind": "http_pending_test",
+      "enabled": false,
+      "login_methods": ["github", "linuxdo"],
+      "login_path": "/login",
+      "status_path": "/api/status",
+      "check_in_path": "/api/user/checkin",
+      "check_in_status": false,
+      "user_info_path": "/api/user/self",
+      "aliyun_captcha": false,
+      "bypass_method": null,
+      "note": "仅支持 GitHub/LinuxDO 登录；HTTP 签到依赖的 session cookie 会过期。先用真实账号实测：成功→enabled=true；cookie 失效/需要 JS→改 checkin_kind=manual_only。仓库自 2026-09-23 起未抓到新快照，实测前先确认站点存活。"
+    },
+    "primerelay": {
+      "origin": "https://primerelay.online",
+      "checkin_kind": "http_pending_test",
+      "enabled": false,
+      "login_methods": ["qq"],
+      "login_path": "/login",
+      "status_path": "/api/status",
+      "check_in_path": "/api/user/checkin",
+      "check_in_status": false,
+      "user_info_path": "/api/user/self",
+      "aliyun_captcha": false,
+      "bypass_method": null,
+      "note": "签到接口无公开资料。先实测纯 HTTP；不支持即改 checkin_kind=manual_only，不折腾浏览器。注册仅 @qq.com + QQ 群 239561070。"
+    },
+    "anyrouter": {
+      "origin": "https://anyrouter.top",
+      "checkin_kind": "manual_only",
+      "enabled": false,
+      "login_methods": ["github", "linuxdo"],
+      "note": "整站挂 var arg1=... JS 人机挑战，且签到后需退出重登刷新额度。不接 HTTP 自动签到，本地浏览器人工完成；只有 /v1/* 不吃 JS 挑战。"
+    },
+    "wanjiadenghuo": {
+      "origin": "https://wjapi.vip",
+      "checkin_kind": "manual_only",
+      "enabled": false,
+      "note": "需充值 ¥10 后在 QQ 群发「签到」，无 HTTP 接口。人工/不签到。建 Key 必须选 GPT「不降智」分组。"
+    },
+    "no_daily_checkin": {
+      "sites": ["docode", "omniai", "happycode", "codex-relay", "matrix", "claudeagent", "xingchi"],
+      "checkin_kind": "none",
+      "note": "无每日签到，不写入签到配置。"
+    }
+  },
+  "merge_rule": "只有当 checkin_kind=http_pending_test 的站点实测通过后，才把该站点对象（去掉 checkin_kind/note 之外的非标准字段）合并进 /opt/newapi-checkin/PROVIDERS.json，并在 ACCOUNTS 里补账号；每次改动先备份。"
+}

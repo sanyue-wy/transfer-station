@@ -1,0 +1,6 @@
+__pycache__/
+*.pyc
+*.bak.*
+ui.token
+.DS_Store
+Thumbs.db

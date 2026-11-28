@@ -1,0 +1,26 @@
+{
+  "custom_sites": {},
+  "groups": {
+    "claude": {
+      "title": "claude",
+      "desc": "",
+      "mode": "order",
+      "members": [],
+      "preset": true
+    },
+    "openai": {
+      "title": "OpenAI",
+      "desc": "GPT / Codex 线路，按顺序切换",
+      "mode": "order",
+      "members": [],
+      "preset": true
+    },
+    "free-fallback": {
+      "title": "免费兜底",
+      "desc": "仅 Claude Agent 免费组",
+      "mode": "order",
+      "members": [],
+      "preset": true
+    }
+  }
+}
