@@ -1,0 +1,14 @@
+[Unit]
+Description=Welfare local pool gateway console
+After=network.target
+
+[Service]
+Type=simple
+Environment=WELFARE_DIR=%h/us-ops/welfare
+ExecStart=/usr/bin/python3 %h/us-ops/welfare/ui/server.py --listen 127.0.0.1:3431
+Restart=on-failure
+MemoryMax=96M
+UMask=0077
+
+[Install]
+WantedBy=default.target

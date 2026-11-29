@@ -1,0 +1,10 @@
+{
+  "source": "Installed local binary /home/sanyue/.local/bin/magpie",
+  "version": "0.1.4651",
+  "collected": "2026-11-29",
+  "scope": "LOCAL reference only; not LightsailUS evidence",
+  "readOnlyCommands": ["magpie --version", "magpie gateway-key --help", "magpie provider --help"],
+  "confirmed": ["gateway-key add/list/rotate/remove/models/accounts/limit/groups/issue spelling", "--json shown for issue only, not add/rotate/list", "provider add <name> k=v placeholder syntax only"],
+  "unconfirmed": ["Production CLI version and syntax", "JSON or text output schemas", "Provider protocol fields for anthropic/gemini", "Existing provider key/url replacement semantics"],
+  "policy": "No real key/provider mutation, no credential access. New production capabilities fail closed. STUB JSON is synthetic internal adapter data, never asserted as real CLI output."
+}

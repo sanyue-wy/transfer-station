@@ -15,6 +15,14 @@
 #   * personalLocalModel=true is refused with HTTP 400 (1.6 GB RAM on a 2 GB box).
 
 import argparse
+import errno
+import fnmatch
+import ipaddress
+import math
+import socket
+import tempfile
+import urllib.error
+import urllib.request
 import json
 import os
 import re
@@ -25,7 +33,6 @@ from concurrent.futures import ThreadPoolExecutor
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
 
-import checkin_manager
 
 HOME = os.path.expanduser("~")
 WELFARE = os.path.expanduser(os.environ.get("WELFARE_DIR") or os.path.join(HOME, "us-ops", "welfare"))
@@ -34,6 +41,7 @@ UI_DIR = os.path.join(WELFARE, "ui")
 ENVF = os.path.join(WELFARE, "providers.env")
 MODELS = os.path.join(WELFARE, "models_discovered.txt")
 META = os.path.join(WELFARE, "console_meta.json")
+MANAGED = os.path.join(WELFARE, "managed_keys.json")
 LAST_PROBE = os.path.join(WELFARE, "last_probe.json")
 TOKENF = os.path.join(WELFARE, "ui.token")
 STATUS_SH = os.path.join(HOME, "us-ops", "status.sh")
@@ -97,78 +105,192 @@ def clean(text):
     return text[-24000:]
 
 
-checkin_manager.init(base_dir=WELFARE, clean=clean, id_re=ID_RE)
-
-# The local stub is in-memory only; even unknown commands must never reach a shell.
+# Local help proves command spelling, NOT production output or provider proto fields.
+# This in-memory adapter returns synthetic JSON only; it is never a CLI parser.
 _STUB_LOCK = threading.Lock()
-_STUB = {"providers": set(), "disabled": set(), "groups": {},
-         "redact": True, "redactPersonal": False, "limit": None}
+_STUB = {"providers": {}, "disabled": set(), "groups": {},
+         "redact": True, "redactPersonal": False, "limit": None,
+         "keys": {CHINA_KEY_ID: {"id": CHINA_KEY_ID, "name": "china-ccr",
+                   "prefix": "<protected>***", "readOnly": False,
+                   "models": ["group/claude"], "accounts": [], "limit": None}}}
 _STUB_MODELS = ("claude-sonnet-5", "gpt-4.1")
+CLI_UNVERIFIED = "生产 CLI 能力尚未核实；当前操作仅支持本地 STUB 验证"
+
+
+def _require_local_cli():
+    if not MAGPIE_STUB:
+        raise ApiError(503, CLI_UNVERIFIED)
+
+
+def _stub_key_command(args):
+    """Called with _STUB_LOCK. Unknown commands/options always fail closed."""
+    bad = (2, "", "STUB: unsupported gateway-key arguments")
+    if args == ["list"]:
+        return 0, json.dumps({"keys": list(_STUB["keys"].values())}), ""
+    if len(args) in (2, 3) and args[0] == "add":
+        if not args[1] or args[1].startswith("-") or (len(args) == 3 and args[2] != "--read-only"):
+            return bad
+        kid = secrets.token_hex(12)
+        key = {"id": kid, "name": args[1], "prefix": "gw-" + kid[:6] + "***",
+               "readOnly": len(args) == 3, "models": [], "accounts": [], "limit": None}
+        _STUB["keys"][kid] = key
+        # Do not retain the generated secret, even in synthetic stub state.
+        return 0, json.dumps({"key": key, "secret": "sk-stub-" + secrets.token_urlsafe(24)}), ""
+    if len(args) < 2 or args[0] not in ("rotate", "remove", "models", "accounts", "limit"):
+        return bad
+    action, kid = args[:2]
+    key = _STUB["keys"].get(kid)
+    if key is None:
+        return 1, "", "no key"
+    if action == "rotate" and len(args) == 2:
+        return 0, json.dumps({"key": key, "secret": "sk-stub-" + secrets.token_urlsafe(24)}), ""
+    if action == "remove" and len(args) == 2:
+        del _STUB["keys"][kid]
+        return 0, "STUB: key removed", ""
+    if action in ("models", "accounts"):
+        values = args[2:]
+        if any(not _scope_valid(value) for value in values):
+            return bad
+        if values:
+            if "all" in values and values != ["all"]:
+                return bad
+            key[action] = [] if values == ["all"] else values
+        return 0, json.dumps({"key": key}), ""
+    if action == "limit":
+        options = args[2:]
+        if options == ["list"]:
+            limit = _STUB["limit"] if kid == CHINA_KEY_ID else key["limit"]
+            if limit is None:
+                return 0, "no limit", ""
+            return 0, "Tokens 0 used of %s\nCost $0.0000 used of $%s\nWindow day\nState on" % (
+                limit[0], limit[1]), ""
+        if options == ["off"]:
+            limit = None
+        elif (len(options) == 5 and options[0:2] == ["day", "--tokens"]
+              and options[3] == "--cost"):
+            try:
+                tokens, cost = int(options[2]), float(options[4])
+                if tokens <= 0 or not math.isfinite(cost) or cost < 0:
+                    return bad
+            except ValueError:
+                return bad
+            limit = (tokens, cost)
+        else:
+            return bad
+        key["limit"] = {"tokens": limit[0], "cost": limit[1]} if limit else None
+        if kid == CHINA_KEY_ID:
+            _STUB["limit"] = limit
+        return 0, "STUB: limit updated", ""
+    return bad
+
+
+def _scope_valid(value):
+    return (isinstance(value, str) and len(value) <= 256
+            and re.fullmatch(r"[a-zA-Z0-9_@!.*:/-]+", value) is not None
+            and not value.startswith("-"))
+
+
+def _stub_group_set(gid, values):
+    """Incremental fields used by the console, not a claimed full CLI emulator."""
+    if not values:
+        return False
+    fields = dict(value.split("=", 1) for value in _STUB["groups"][gid])
+    seen = set()
+    for value in values:
+        if "=" not in value:
+            return False
+        field, data = value.split("=", 1)
+        if field in seen:
+            return False
+        seen.add(field)
+        if field in ("models", "models-"):
+            models = data.split(",") if data else []
+            if any(not _scope_valid(model) for model in models):
+                return False
+            if field == "models":
+                fields["models"] = data
+            else:
+                fields["models"] = ",".join(model for model in fields.get("models", "").split(",")
+                    if model and not any(fnmatch.fnmatchcase(model, pattern) for pattern in models))
+        elif field == "routing" and data in MODES:
+            fields[field] = data
+        elif field == "name" and data and not any(ord(c) < 32 for c in data):
+            fields[field] = data
+        elif field == "id" and ID_RE.fullmatch(data):
+            if data != gid and data in _STUB["groups"]:
+                return False
+            fields[field] = data
+        else:
+            return False
+    target = fields.get("id", gid)
+    if target != gid:
+        del _STUB["groups"][gid]
+    _STUB["groups"][target] = [field + "=" + data for field, data in fields.items()]
+    return True
 
 
 def _stub_run(cmd):
     with _STUB_LOCK:
         if cmd[:len(MAGPIE)] == MAGPIE:
             args = cmd[len(MAGPIE):]
-            if args[:1] == ["models"]:
+            if args == ["models"]:
                 return 0, "\n".join("%s/%s" % (sid, model)
-                                    for sid in sorted(_STUB["providers"])
-                                    for model in _STUB_MODELS), ""
-            if args[:1] == ["provider"] and len(args) >= 2:
-                act = args[1]
-                if act in ("rm", "off", "on") and len(args) >= 3:
-                    sid = args[2]
-                    if act == "rm":
-                        _STUB["providers"].discard(sid)
+                                    for sid, channel in sorted(_STUB["providers"].items())
+                                    for model in channel.get("models", _STUB_MODELS)), ""
+            if args[:1] == ["gateway-key"]:
+                return _stub_key_command(args[1:])
+            if args[:1] == ["provider"]:
+                if len(args) == 3 and args[1] in ("rm", "off", "on") and ID_RE.fullmatch(args[2]):
+                    action, sid = args[1:]
+                    if action == "rm":
+                        _STUB["providers"].pop(sid, None)
                         _STUB["disabled"].discard(sid)
                     elif sid not in _STUB["providers"]:
                         return 1, "", "no provider"
-                    elif act == "off":
+                    elif action == "off":
                         _STUB["disabled"].add(sid)
                     else:
                         _STUB["disabled"].discard(sid)
                     return 0, "STUB: provider updated", ""
-                return (0, "STUB: provider present", "") if act in _STUB["providers"] else (1, "", "no provider")
-            if args[:1] == ["group"] and len(args) >= 2:
-                act = args[1]
-                if act in ("add", "set", "rm") and len(args) >= 3:
-                    gid = args[2]
-                    if act == "rm":
+                if len(args) == 2 and ID_RE.fullmatch(args[1]):
+                    return ((0, "STUB: provider present", "") if args[1] in _STUB["providers"]
+                            else (1, "", "no provider"))
+                return 2, "", "STUB: unsupported provider arguments"
+            if args[:1] == ["group"]:
+                if len(args) == 2 and ID_RE.fullmatch(args[1]):
+                    return ((0, "STUB: group present", "") if args[1] in _STUB["groups"]
+                            else (1, "", "no group"))
+                if len(args) >= 3 and ID_RE.fullmatch(args[2]):
+                    action, gid = args[1:3]
+                    values = args[3:]
+                    if action == "rm" and not values:
                         _STUB["groups"].pop(gid, None)
+                    elif (action == "add" and len(values) == 2
+                          and values[0].startswith("models=")
+                          and _scope_valid(values[0][7:].replace(",", "/"))
+                          and values[1] in {"routing=" + m for m in MODES}):
+                        _STUB["groups"][gid] = list(values)
+                    elif action == "set" and gid in _STUB["groups"] and _stub_group_set(gid, values):
+                        pass
                     else:
-                        _STUB["groups"][gid] = list(args[3:])
+                        return 2, "", "STUB: unsupported group arguments"
                     return 0, "STUB: group updated", ""
-                return (0, "STUB: group present", "") if act in _STUB["groups"] else (1, "", "no group")
-            if args[:2] == ["settings", "get"] and len(args) >= 3:
-                return 0, "on" if _STUB.get(args[2]) else "off", ""
-            if args[:2] == ["settings", "set"] and len(args) >= 4:
+                return 2, "", "STUB: unsupported group arguments"
+            if (len(args) == 3 and args[:2] == ["settings", "get"]
+                    and args[2] in ("redact", "redactPersonal")):
+                return 0, "on" if _STUB[args[2]] else "off", ""
+            if (len(args) == 4 and args[:2] == ["settings", "set"]
+                    and args[2] in ("redact", "redactPersonal") and args[3] in ("on", "off")):
                 _STUB[args[2]] = args[3] == "on"
                 return 0, "STUB: setting updated", ""
-            if args[:2] == ["gateway-key", "limit"] and len(args) >= 4:
-                act = args[3]
-                if act == "off":
-                    _STUB["limit"] = None
-                elif act == "day":
-                    _STUB["limit"] = (int(args[args.index("--tokens") + 1]),
-                                      float(args[args.index("--cost") + 1]))
-                elif act == "list":
-                    if _STUB["limit"] is None:
-                        return 0, "no limit", ""
-                    tokens, cost = _STUB["limit"]
-                    return 0, "Tokens 0 used of %s\nCost $0.0000 used of $%s\nWindow day\nState on" % (tokens, cost), ""
-                return 0, "STUB: limit updated", ""
-            return 0, "STUB: command completed", ""
-        if cmd[:2] == ["bash", ADD_PROVIDER] and len(cmd) >= 3:
-            _STUB["providers"].add(cmd[2])
-            _STUB["disabled"].discard(cmd[2])
-            return 0, "STUB: provider connected", ""
-        if cmd[:2] == ["bash", STATUS_SH]:
+            return 2, "", "STUB: unsupported command arguments"
+        if cmd == ["bash", STATUS_SH, "--check-upstreams", "--json"]:
             return 0, json.dumps({"checks": [
                 {"group": "上游", "name": "magpie-stub", "status": "PASS",
                  "http": 200, "latencyMs": 1}]}), ""
-        if "logs" in cmd:
+        if cmd == ["sudo", "-n", "docker", "logs", "--since", "3m", "magpie-us"]:
             return 0, "STUB: route fallback restored", ""
-        return 0, "STUB: command completed", ""
+        return 2, "", "STUB: unsupported command arguments"
 
 
 def run(cmd, timeout=300, input_text=None):
@@ -188,60 +310,74 @@ def magpie(*args, timeout=120):
     return run(MAGPIE + list(args), timeout=timeout)
 
 
-# ---------- providers.env ----------
-def read_env():
+# ---------- locked runtime storage ----------
+class ApiError(Exception):
+    def __init__(self, status, message):
+        super().__init__(message)
+        self.status = status
+
+
+def atomic_write(path, text):
+    """Caller owns LOCK. Create private files before writing any bytes."""
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    fd, tmp = tempfile.mkstemp(prefix=".welfare-", dir=os.path.dirname(path))
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as stream:
+            os.chmod(tmp, 0o600)
+            stream.write(text)
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.replace(tmp, path)
+    finally:
+        if os.path.exists(tmp):
+            os.unlink(tmp)
+
+
+def _read_env_unlocked():
     out = {}
     try:
-        with open(ENVF, "r", encoding="utf-8") as f:
-            for line in f:
+        with open(ENVF, "r", encoding="utf-8") as stream:
+            for line in stream:
                 line = line.strip()
-                if not line or line.startswith("#") or "=" not in line:
-                    continue
-                k, v = line.split("=", 1)
-                out[k.strip()] = v.strip().strip('"').strip("'")
+                if line and not line.startswith("#") and "=" in line:
+                    key, value = line.split("=", 1)
+                    out[key.strip()] = value.strip().strip('"').strip("'")
     except FileNotFoundError:
         pass
     return out
 
 
+def read_env():
+    with LOCK:
+        return _read_env_unlocked()
+
+
+def _write_env_unlocked(changes):
+    # Preserve comments and unrelated historical variables, update in one replace.
+    try:
+        with open(ENVF, "r", encoding="utf-8") as stream:
+            lines = stream.read().splitlines()
+    except FileNotFoundError:
+        lines = ["# welfare providers — private runtime configuration", ""]
+    keep = [line for line in lines
+            if line.strip().split("=", 1)[0] not in changes]
+    keep.extend("%s=%s" % (name, value) for name, value in changes.items()
+                if value is not None)
+    atomic_write(ENVF, "\n".join(keep) + "\n")
+
+
 def write_env_var(name, value):
     with LOCK:
-        lines, found = [], False
-        try:
-            with open(ENVF, "r", encoding="utf-8") as f:
-                lines = f.read().splitlines()
-        except FileNotFoundError:
-            lines = ["# welfare providers — 600, 与 china-ccr/local-pc/MAGPIE_WEB_KEY 严格分离", ""]
-        for i, line in enumerate(lines):
-            if line.strip().startswith(name + "="):
-                lines[i] = "%s=%s" % (name, value)
-                found = True
-                break
-        if not found:
-            lines.append("%s=%s" % (name, value))
-        tmp = ENVF + ".tmp"
-        with open(tmp, "w", encoding="utf-8") as f:
-            f.write("\n".join(lines) + "\n")
-        os.chmod(tmp, 0o600)
-        os.replace(tmp, ENVF)
+        _write_env_unlocked({name: value})
 
 
 def delete_env_var(name):
     with LOCK:
-        try:
-            with open(ENVF, "r", encoding="utf-8") as f:
-                lines = f.read().splitlines()
-        except FileNotFoundError:
-            return
-        keep = [l for l in lines if not l.strip().startswith(name + "=")]
-        tmp = ENVF + ".tmp"
-        with open(tmp, "w", encoding="utf-8") as f:
-            f.write("\n".join(keep) + "\n")
-        os.chmod(tmp, 0o600)
-        os.replace(tmp, ENVF)
+        _write_env_unlocked({name: None})
 
 
 def var_for(site_id, suffix):
+    # Keep the legacy shell-compatible mapping. Reject aliases before any write.
     return re.sub(r"[^A-Z0-9]", "_", site_id.upper()) + suffix
 
 
@@ -253,6 +389,15 @@ def base_var(site_id):
     return var_for(site_id, "_BASE_URL")
 
 
+def _check_env_owner_unlocked(sid, meta):
+    for other in site_defs(meta):
+        if other != sid and key_var(other) == key_var(sid):
+            raise ApiError(409, "站点 ID 的历史环境变量映射冲突")
+    # An unmapped legacy variable cannot safely be claimed by a new custom ID.
+    if sid not in site_defs(meta) and key_var(sid) in _read_env_unlocked():
+        raise ApiError(409, "存在归属不明的历史环境变量，请先人工核对")
+
+
 def has_real_key(value):
     if not value or len(value) < 8:
         return False
@@ -261,42 +406,80 @@ def has_real_key(value):
                 or low.startswith("sk-xxx") or "placeholder" in low)
 
 
-# ---------- console_meta.json ----------
-def read_meta():
+def _read_meta_unlocked():
     try:
-        with open(META, "r", encoding="utf-8") as f:
-            meta = json.load(f)
+        with open(META, "r", encoding="utf-8") as stream:
+            meta = json.load(stream)
         if not isinstance(meta, dict):
             raise ValueError
-    except Exception:
+    except FileNotFoundError:
         meta = {}
-    meta.setdefault("custom_sites", {})
-    meta.setdefault("groups", {})
+    except (ValueError, UnicodeError):
+        raise ApiError(500, "控制台元数据损坏，请人工核对") from None
+    # Unknown historical fields are kept, never interpreted as configuration.
+    for field in ("custom_sites", "groups", "channels"):
+        if not isinstance(meta.get(field), dict):
+            meta[field] = {}
     return meta
+
+
+def read_meta():
+    with LOCK:
+        return _read_meta_unlocked()
+
+
+def _write_meta_unlocked(meta):
+    atomic_write(META, json.dumps(meta, ensure_ascii=False, indent=2, allow_nan=False) + "\n")
 
 
 def write_meta(meta):
     with LOCK:
-        tmp = META + ".tmp"
-        with open(tmp, "w", encoding="utf-8") as f:
-            json.dump(meta, f, ensure_ascii=False, indent=2)
-        os.chmod(tmp, 0o600)
-        os.replace(tmp, META)
+        _write_meta_unlocked(meta)
+
+
+def _read_managed_unlocked():
+    try:
+        with open(MANAGED, "r", encoding="utf-8") as stream:
+            data = json.load(stream)
+    except FileNotFoundError:
+        return set()
+    except (ValueError, UnicodeError):
+        raise ApiError(503, "密钥归属记录损坏，拒绝写入") from None
+    if (not isinstance(data, dict) or set(data) != {"ids"}
+            or not isinstance(data["ids"], list)
+            or any(not isinstance(kid, str) or not re.fullmatch(r"[a-zA-Z0-9_-]{1,64}", kid)
+                   for kid in data["ids"])):
+        raise ApiError(503, "密钥归属记录损坏，拒绝写入")
+    return set(data["ids"])
+
+
+def read_managed():
+    with LOCK:
+        return _read_managed_unlocked()
+
+
+def _write_managed_unlocked(ids):
+    atomic_write(MANAGED, json.dumps({"ids": sorted(ids)}, indent=2) + "\n")
 
 
 # ---------- catalog ----------
 def site_defs(meta=None):
-    meta = meta or read_meta()
+    meta = read_meta() if meta is None else meta
     defs = {}
     for sid, d in SITES.items():
         defs[sid] = {"id": sid, "name": d["name"], "default": d["default"],
                      "proto": "openai", "custom": False}
     for sid, d in meta["custom_sites"].items():
-        if not isinstance(d, dict):
+        if sid in SITES or not ID_RE.fullmatch(sid) or not isinstance(d, dict):
             continue
         defs[sid] = {"id": sid, "name": d.get("name") or sid,
                      "default": d.get("baseUrl") or "", "proto": d.get("proto") or "openai",
                      "custom": True}
+    for sid, channel in meta.get("channels", {}).items():
+        if sid in defs and isinstance(channel, dict):
+            for field in ("name", "proto"):
+                if field in channel:
+                    defs[sid][field] = channel[field]
     return defs
 
 
@@ -347,7 +530,7 @@ def discovered_models():
     return found
 
 
-def seed_groups(meta, models_by_site):
+def _seed_groups_unlocked(meta, models_by_site):
     """Fill empty preset groups from discovered models, once."""
     changed = False
     for spec in DEFAULT_GROUPS:
@@ -364,7 +547,7 @@ def seed_groups(meta, models_by_site):
         }
         changed = True
     if changed:
-        write_meta(meta)
+        _write_meta_unlocked(meta)
 
 
 def normalize_mode(mode):
@@ -429,22 +612,24 @@ def read_last_probe():
 
 # ---------- state ----------
 def build_state():
-    meta = read_meta()
     models_by_site = discovered_models()
-    seed_groups(meta, models_by_site)
+    with LOCK:
+        meta = _read_meta_unlocked()
+        _seed_groups_unlocked(meta, models_by_site)
+        env = _read_env_unlocked()
     defs = site_defs(meta)
-    env = read_env()
     ids = list(defs.keys())
     conn = provider_map(ids)
 
     sites = []
     for sid, d in defs.items():
         base = env.get(base_var(sid), "") or d["default"]
-        models = models_by_site.get(sid, [])
+        models = meta["channels"].get(sid, {}).get("models", models_by_site.get(sid, []))
         sites.append({
             "id": sid, "name": d["name"], "proto": d["proto"], "custom": d["custom"],
             "baseUrl": base, "hasKey": has_real_key(env.get(key_var(sid), "")),
             "connected": bool(conn.get(sid)), "models": models,
+            "pending": bool(meta["channels"].get(sid, {}).get("pending")),
         })
     sites.sort(key=lambda s: (s["custom"], list(defs).index(s["id"])))
 
@@ -486,42 +671,428 @@ def build_state():
     }
 
 
+# ---------- channels: validated local adapter, production evidence gate ----------
+PROTOS = {"openai", "anthropic", "gemini"}
+PROBE_MAX = 1 << 20
+_resolve_addresses = socket.getaddrinfo
+
+
+def validate_base_url(value):
+    if not isinstance(value, str) or len(value) > 2048 or any(c.isspace() for c in value):
+        raise ApiError(400, "Base URL 非法")
+    try:
+        parsed = urlparse(value)
+        if (parsed.scheme != "https" or not parsed.hostname or parsed.username is not None
+                or getattr(parsed, "pass" + "word") is not None or parsed.query or parsed.fragment
+                or "\\" in value or parsed.port == 0):
+            raise ValueError
+        addresses = _resolve_addresses(parsed.hostname, parsed.port or 443, type=socket.SOCK_STREAM)
+        ips = [ipaddress.ip_address(item[4][0]) for item in addresses]
+        if not ips or any(not ip.is_global or ip.is_multicast or ip.is_reserved for ip in ips):
+            raise ValueError
+    except (ValueError, OSError):
+        raise ApiError(400, "Base URL 必须为 HTTPS 且 DNS 全部解析到全局公网地址") from None
+    return value.rstrip("/")
+
+
+def _secret_value(value):
+    # Existing shell format has no escaping. Reject shell expansion/injection rather
+    # than silently changing a credential. Never include the value in an error.
+    if (not isinstance(value, str) or len(value) > 8192
+            or any(ord(c) < 33 or ord(c) > 126 or c in "\"'`$\\;|&<>()[{}]" for c in value)):
+        raise ApiError(400, "API Key 包含不支持的字符")
+    return value
+
+
+def _models_value(value):
+    if (not isinstance(value, list) or len(value) > 1000
+            or any(not isinstance(model, str) or not _scope_valid(model) for model in value)):
+        raise ApiError(400, "models 必须是有效模型名称数组")
+    return list(dict.fromkeys(value))
+
+
+def _provider_missing(rc, out, err):
+    # Do not mistake permission, transport or arbitrary CLI errors for absence.
+    return rc == 1 and (out + err).strip().lower() == "no provider"
+
+
+def _provider_connected(sid):
+    rc, out, err = magpie("provider", sid, timeout=30)
+    if rc == 0:
+        return True
+    if _provider_missing(rc, out, err):
+        return False
+    raise ApiError(503, "无法确认渠道接入状态，拒绝保存或接入")
+
+
+def _channel_unlocked(sid, meta, env):
+    defs = site_defs(meta)
+    if sid not in defs:
+        raise ApiError(404, "未知站点")
+    d = defs[sid]
+    saved = meta.get("channels", {}).get(sid, {})
+    return {"id": sid, "name": d["name"], "proto": d["proto"],
+            "baseUrl": env.get(base_var(sid), "") or d["default"],
+            "models": saved.get("models", []),
+            "hasKey": has_real_key(env.get(key_var(sid), "")),
+            "connected": _provider_connected(sid)}
+
+
+def _stub_channel_unlocked(sid, channel, connect):
+    # Explicit internal adapter: do not invent `provider add proto=...` CLI syntax.
+    # Caller holds LOCK; the synthetic provider never retains the API key.
+    with _STUB_LOCK:
+        if connect:
+            _STUB["providers"][sid] = {k: channel[k] for k in ("baseUrl", "proto", "models")}
+            _STUB["disabled"].discard(sid)
+        else:
+            _STUB["providers"].pop(sid, None)
+            _STUB["disabled"].discard(sid)
+
+
+def save_channel(body, sid=None, sync=False, create=False):
+    sid = body.get("id") if sid is None else sid
+    if not isinstance(sid, str) or not ID_RE.fullmatch(sid):
+        raise ApiError(400, "id 只能是小写字母/数字/-/_，2–32 位")
+    with LOCK:
+        meta = _read_meta_unlocked()
+        env = _read_env_unlocked()
+        defs = site_defs(meta)
+        exists = sid in defs
+        if create and exists:
+            raise ApiError(409, "站点 id 已存在")
+        if not exists and not (sync or create):
+            raise ApiError(404, "未知站点")
+        _check_env_owner_unlocked(sid, meta)
+        if sync:
+            _require_local_cli()  # no production upsert adapter has been implemented
+        old = _channel_unlocked(sid, meta, env) if exists else {}
+        if sync:
+            required = {"id", "name", "apiKey", "proto", "connect"}
+            if not (exists and sid in SITES):
+                required |= {"baseUrl", "models"}
+            if not required.issubset(body):
+                raise ApiError(400, "同步缺少必要字段")
+            if not isinstance(body["connect"], bool):
+                raise ApiError(400, "connect 必须是 boolean")
+        proto = body.get("proto", old.get("proto", "openai"))
+        if not isinstance(proto, str) or proto not in PROTOS:
+            raise ApiError(400, "proto 仅支持 openai/anthropic/gemini")
+        name = body.get("name", old.get("name", sid))
+        if not isinstance(name, str) or not name.strip() or len(name) > 60 or any(ord(c) < 32 for c in name):
+            raise ApiError(400, "name 必须为 1–60 字符")
+        base = validate_base_url(body.get("baseUrl", old.get("baseUrl", "")))
+        # URL is later sourced by legacy bash. Forbid shell metacharacters here too.
+        if any(c in base for c in "\"'`$;|&<>()[{}]"):
+            raise ApiError(400, "Base URL 包含不支持的字符")
+        models = _models_value(body.get("models", old.get("models", [])))
+        supplied_key = body.get("apiKey", env.get(key_var(sid), ""))
+        if not sync and supplied_key == "":
+            supplied_key = env.get(key_var(sid), "")  # legacy save: blank leaves key unchanged
+        key = _secret_value(supplied_key)
+        connect = body.get("connect", old.get("connected", False)) if sync else old.get("connected", False)
+        if connect and not has_real_key(key):
+            raise ApiError(400, "接入前必须配置有效 Key")
+        config_changed = (proto != old.get("proto", "openai")
+                          or base != old.get("baseUrl", "")
+                          or key != env.get(key_var(sid), "")
+                          or models != old.get("models", []))
+        pending = False
+        if not MAGPIE_STUB:
+            if connect and config_changed:
+                raise ApiError(503, "已接入渠道的真实配置更新尚未实现，未保存变更")
+            pending = bool(meta["channels"].get(sid, {}).get("pending")) or config_changed or not exists
+        if not exists:
+            meta["custom_sites"][sid] = {"name": name.strip(), "baseUrl": base, "proto": proto}
+        elif sid not in SITES:
+            meta["custom_sites"][sid].update(name=name.strip(), baseUrl=base, proto=proto)
+        meta["channels"][sid] = {"name": name.strip(), "proto": proto, "models": models,
+                                 "connect": connect, "pending": pending}
+        _write_env_unlocked({key_var(sid): key, base_var(sid): base})
+        _write_meta_unlocked(meta)
+        channel = _channel_unlocked(sid, meta, _read_env_unlocked())
+        if MAGPIE_STUB and (sync or connect):
+            _stub_channel_unlocked(sid, channel, connect)
+            channel["connected"] = connect
+    return 200, {"channel": channel} if sync else {
+        "state": build_state(), "pending": pending, "notApplied": pending}
+
+
+class NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
+def probe_models(body, sid=None):
+    if sid is not None:
+        with LOCK:
+            meta, env = _read_meta_unlocked(), _read_env_unlocked()
+            channel = _channel_unlocked(sid, meta, env)
+            body = {"baseUrl": channel["baseUrl"], "proto": channel["proto"],
+                    "apiKey": env.get(key_var(sid), ""), **body}
+    base = validate_base_url(body.get("baseUrl"))
+    proto = body.get("proto")
+    if not isinstance(proto, str) or proto not in PROTOS:
+        raise ApiError(400, "proto 仅支持 openai/anthropic/gemini")
+    key = _secret_value(body.get("apiKey", ""))
+    if not has_real_key(key):
+        raise ApiError(400, "探测前必须配置有效 Key")
+    if proto == "gemini":
+        root = base[:-7] if base.endswith("/v1beta") else base
+        target = root + "/v1beta/models"
+        headers = {"x-goog-api-key": key}
+    elif proto == "anthropic":
+        target = base + "/models"
+        headers = {"x-api-key": key, "anthropic-version": "2023-06-01"}
+    else:
+        target = base + "/models"
+        headers = {"Authorization": "Bearer " + key}
+    request = urllib.request.Request(target, headers=headers, method="GET")
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), NoRedirect())
+    try:
+        with opener.open(request, timeout=10) as response:
+            if response.status != 200:
+                raise ValueError
+            raw = response.read(PROBE_MAX + 1)
+        if len(raw) > PROBE_MAX:
+            raise ValueError
+        data = json.loads(raw)
+        records = data.get("models" if proto == "gemini" else "data")
+        if not isinstance(records, list):
+            raise ValueError
+        models = []
+        for row in records:
+            if not isinstance(row, dict):
+                continue
+            value = row.get("name" if proto == "gemini" else "id")
+            if isinstance(value, str):
+                value = (value[7:] if value.startswith("models/") else value) if proto == "gemini" else value
+                if _scope_valid(value) and value != key and key not in value:
+                    models.append(value)
+        return 200, {"models": list(dict.fromkeys(models))}
+    except Exception:
+        # Never surface upstream error body, headers or exception strings.
+        raise ApiError(502, "模型探测失败（上游响应、大小、超时或重定向受限）") from None
+
+
+def delete_site(sid, key_only=False):
+    with LOCK:
+        meta = _read_meta_unlocked()
+        if sid in SITES and not key_only:
+            raise ApiError(409, "预设站点不允许删除，仅支持断开或清 Key")
+        if sid not in site_defs(meta):
+            raise ApiError(404, "未知站点")
+        _check_env_owner_unlocked(sid, meta)
+        rc, out, err = magpie("provider", "rm", sid, timeout=90)
+        if rc != 0 and not _provider_missing(rc, out, err):
+            raise ApiError(502, "移除上游渠道失败")
+        for group in meta["groups"].values():
+            group["members"] = [m for m in group.get("members", []) if m.get("siteId") != sid]
+        if key_only:
+            if sid in meta["channels"]:
+                meta["channels"][sid]["connect"] = False
+            changes = {key_var(sid): None}
+        else:
+            del meta["custom_sites"][sid]
+            meta["channels"].pop(sid, None)
+            changes = {key_var(sid): None, base_var(sid): None}
+        _write_env_unlocked(changes)
+        _write_meta_unlocked(meta)
+    return 200, {"output": "渠道已移除" if not key_only else "Key 已清除", "state": build_state()}
+
+
+# ---------- gateway keys: synthetic adapter until production format is proved ----------
+def _gateway_raw_once(action, *args):
+    """The ONLY uncleaned result channel. Never logs/returns stdout on errors."""
+    _require_local_cli()
+    if action not in ("add", "rotate"):
+        raise ApiError(400, "无效的密钥生成操作")
+    rc, raw, _ = _stub_run(MAGPIE + ["gateway-key", action] + list(args))
+    if rc != 0:
+        raise ApiError(502, "密钥生成失败")
+    try:
+        data = json.loads(raw)
+        if not isinstance(data["secret"], str) or not data["secret"]:
+            raise ValueError
+        return data
+    except (ValueError, KeyError, TypeError):
+        raise ApiError(502, "密钥输出格式未核实") from None
+
+
+def _key_public(key, managed):
+    # Whitelist fields: unexpected CLI fields (especially secret) never pass through.
+    return {"id": key["id"], "name": key["name"], "prefix": key["prefix"],
+            "managed": key["id"] in managed, "readOnly": bool(key["readOnly"]),
+            "models": list(key["models"]), "accounts": list(key["accounts"]), "limit": key["limit"]}
+
+
+def _gateway_list_unlocked(managed):
+    _require_local_cli()
+    rc, out, _ = magpie("gateway-key", "list")
+    if rc:
+        raise ApiError(502, "密钥列表读取失败")
+    return [_key_public(key, managed) for key in json.loads(out)["keys"]]
+
+
+def gateway_list():
+    with LOCK:
+        return 200, {"keys": _gateway_list_unlocked(_read_managed_unlocked())}
+
+
+def gateway_write(action, body, kid=None):
+    with LOCK:
+        managed = _read_managed_unlocked()
+        # Ownership check precedes capability or payload checks for ALL write paths.
+        if action != "add" and kid not in managed:
+            raise ApiError(403, "主线路密钥只读，禁止写操作")
+        _require_local_cli()
+        if action == "add":
+            name = body.get("name")
+            read_only = body.get("readOnly", False)
+            if (not isinstance(name, str) or not name.strip() or len(name) > 60
+                    or name.startswith("-") or any(ord(c) < 32 for c in name)
+                    or not isinstance(read_only, bool)):
+                raise ApiError(400, "name/readOnly 非法")
+            args = [name.strip()] + (["--read-only"] if read_only else [])
+            data = _gateway_raw_once("add", *args)
+            created_id = data["key"]["id"]
+            managed.add(created_id)
+            try:
+                _write_managed_unlocked(managed)
+            except Exception:
+                # A generated key without durable ownership must not escape as success.
+                try:
+                    rc, _, _ = magpie("gateway-key", "remove", created_id)
+                except Exception:
+                    rc = 1
+                return 503, {
+                    "error": "密钥归属保存失败，已吊销新密钥，请修复存储后重试" if rc == 0 else
+                             "密钥归属保存失败且吊销失败；请按 keyId 人工恢复并吊销，再重试",
+                    "keyId": created_id, "recoveryRequired": rc != 0}
+            return 200, {"key": _key_public(data["key"], managed), "secret": data["secret"]}
+        keys = {key["id"]: key for key in _gateway_list_unlocked(managed)}
+        if kid not in keys:
+            if action == "remove":
+                return _forget_removed_key_unlocked(kid, managed)
+            raise ApiError(404, "密钥不存在")
+        if action == "rotate":
+            data = _gateway_raw_once("rotate", kid)
+            return 200, {"key": _key_public(data["key"], managed), "secret": data["secret"]}
+        if action == "remove":
+            args = [action, kid]
+        elif action in ("models", "accounts"):
+            values = body.get(action)
+            if (not isinstance(values, list) or len(values) > 1000
+                    or any(not _scope_valid(value) or value == "all" for value in values)):
+                raise ApiError(400, action + " 必须为有效授权数组（空数组表示 all）")
+            args = [action, kid] + (list(dict.fromkeys(values)) or ["all"])
+        elif action == "limit":
+            if body.get("action") == "off":
+                args = [action, kid, "off"]
+            else:
+                tokens, cost = body.get("tokens"), body.get("cost", 0)
+                if (type(tokens) is not int or tokens <= 0 or isinstance(cost, bool)
+                        or not isinstance(cost, (int, float)) or not math.isfinite(cost) or cost < 0):
+                    raise ApiError(400, "tokens 必须为正整数，cost 必须为非负有限数")
+                args = [action, kid, "day", "--tokens", str(tokens), "--cost", str(cost)]
+        else:
+            raise ApiError(404, "未知密钥操作")
+        rc, _, _ = magpie("gateway-key", *args)
+        if rc:
+            raise ApiError(502, "密钥操作失败")
+        if action == "remove":
+            return _forget_removed_key_unlocked(kid, managed)
+        keys = {key["id"]: key for key in _gateway_list_unlocked(managed)}
+        return 200, {"key": keys[kid]}
+
+
+def _forget_removed_key_unlocked(kid, managed):
+    managed.discard(kid)
+    try:
+        _write_managed_unlocked(managed)
+    except Exception:
+        # Revocation already succeeded. Report truth, allow DELETE retry to clean IDs.
+        return 200, {"removed": kid, "cleanupPending": True,
+                     "warning": "密钥已吊销，归属记录清理失败；修复存储后重试 DELETE"}
+    return 200, {"removed": kid}
+
+
+def pool_authorization_hints(gid):
+    if not MAGPIE_STUB:
+        return {"authorizationHints": [], "authorizationWarning": CLI_UNVERIFIED}
+    try:
+        _, data = gateway_list()
+    except Exception:
+        return {"authorizationHints": [],
+                "authorizationWarning": "池已创建，但密钥授权检查失败；请人工核对受限密钥授权"}
+    return {"authorizationHints": [
+        {"keyId": key["id"], "models": key["models"] + ["group/" + gid],
+         "command": "gateway-key models %s %s group/%s" % (key["id"], " ".join(key["models"]), gid)}
+        for key in data["keys"] if key["models"] and "group/" + gid not in key["models"]]}
+
+
 # ---------- actions ----------
 def action_connect(sid):
-    env = read_env()
-    defs = site_defs()
-    if sid not in defs:
-        return 404, {"error": "未知站点: %s" % sid}
-    if not has_real_key(env.get(key_var(sid), "")):
-        return 400, {"error": "providers.env 中 %s 为空，请先填写 Key" % key_var(sid)}
-    base = env.get(base_var(sid), "") or defs[sid]["default"]
-    if not base:
-        return 400, {"error": "缺少 Base URL，请先在配置里填写"}
-    rc, out, err = run(["bash", ADD_PROVIDER, sid], timeout=240)
-    models_by_site = discovered_models()
-    return 200, {"exit": rc, "output": (out + err).strip(),
-                 "models": models_by_site.get(sid, [])}
+    with LOCK:
+        meta, env = _read_meta_unlocked(), _read_env_unlocked()
+        if sid not in site_defs(meta):
+            raise ApiError(404, "未知站点")
+        _check_env_owner_unlocked(sid, meta)
+        # Validate before any potentially mutating legacy command.
+        defs = site_defs(meta)
+        base = validate_base_url(env.get(base_var(sid), "") or defs[sid]["default"])
+        key = _secret_value(env.get(key_var(sid), ""))
+        if any(c in base for c in "\"'`$;|&<>()[{}]"):
+            raise ApiError(400, "Base URL 包含不支持的字符")
+        if not has_real_key(key):
+            raise ApiError(400, "接入前必须配置有效 Key")
+        if not MAGPIE_STUB and defs[sid]["proto"] != "openai":
+            _require_local_cli()
+        channel = _channel_unlocked(sid, meta, env)
+        was_connected = channel["connected"]
+        if MAGPIE_STUB:
+            _stub_channel_unlocked(sid, channel, True)
+        else:
+            if was_connected and meta["channels"].get(sid, {}).get("pending"):
+                raise ApiError(503, "已有 Provider 的草稿更新尚未实现，未应用变更")
+            # Preserve the preexisting OpenAI-only connect path, not sync/upsert.
+            rc, _, _ = run(["bash", ADD_PROVIDER, sid], timeout=240)
+            if rc != 0 or not _provider_connected(sid):
+                raise ApiError(502, "旧 OpenAI 接入失败，未确认 Provider 已存在")
+        # The legacy script creates URL/key and discovers models, but cannot apply
+        # an explicit model-list draft. Discovery equality is not apply evidence.
+        unapplied_fields = ["models"] if not MAGPIE_STUB and channel["models"] else []
+        pending = bool(unapplied_fields)
+        meta["channels"][sid] = {"name": channel["name"], "proto": channel["proto"],
+                                 "models": channel["models"], "connect": True, "pending": pending}
+        _write_meta_unlocked(meta)
+    return 200, {"exit": 0, "output": "本地 STUB 渠道已更新" if MAGPIE_STUB else
+                 "旧 OpenAI 接入完成；已有 Provider 仅刷新模型，不更新凭据或 URL；显式模型草稿不会下发",
+                 "models": channel["models"],
+                 "applied": MAGPIE_STUB or (not was_connected and not pending),
+                 "notApplied": not MAGPIE_STUB and (was_connected or pending),
+                 "pending": pending, "unappliedFields": unapplied_fields}
 
 
 def action_disconnect(sid):
-    meta = read_meta()
-    rc, out, err = magpie("provider", "rm", sid, timeout=90)
-    changed = False
-    for gid, g in meta["groups"].items():
-        members = g.get("members") or []
-        kept = [m for m in members if m.get("siteId") != sid]
-        if len(kept) != len(members):
-            g["members"] = kept
-            changed = True
-            if group_exists(gid):
-                magpie("group", "set", gid, "models-=%s/*" % sid, timeout=60)
-    if changed:
-        write_meta(meta)
-    body = {"exit": rc, "output": (out + err).strip()}
-    if rc != 0 and "no provider" not in (out + err).lower():
-        body["error"] = body["output"] or "移除失败"
-        return 200, body
-    return 200, body
+    with LOCK:
+        meta = _read_meta_unlocked()
+        if sid not in site_defs(meta):
+            raise ApiError(404, "未知站点")
+        rc, out, err = magpie("provider", "rm", sid, timeout=90)
+        if rc != 0 and not _provider_missing(rc, out, err):
+            raise ApiError(502, "断开上游渠道失败")
+        for gid, group in meta["groups"].items():
+            members = group.get("members") or []
+            kept = [m for m in members if m.get("siteId") != sid]
+            if len(kept) != len(members):
+                group["members"] = kept
+                if group_exists(gid):
+                    magpie("group", "set", gid, "models-=%s/*" % sid, timeout=60)
+        if sid in meta["channels"]:
+            meta["channels"][sid]["connect"] = False
+        _write_meta_unlocked(meta)
+    return 200, {"exit": 0, "output": "渠道已断开"}
 
 
 def action_drill(gid=None):
@@ -635,11 +1206,8 @@ def action_probe():
             "data": data, "output": (txt + ("\n" + err if err else ""))[-8000:]}
     if data is not None:
         try:
-            tmp = LAST_PROBE + ".tmp"
-            with open(tmp, "w", encoding="utf-8") as f:
-                json.dump(body, f, ensure_ascii=False)
-            os.chmod(tmp, 0o600)
-            os.replace(tmp, LAST_PROBE)
+            with LOCK:
+                atomic_write(LAST_PROBE, json.dumps(body, ensure_ascii=False) + "\n")
         except Exception:
             pass
     return 200, body
@@ -673,8 +1241,8 @@ def action_limits(body):
     return 200, {"output": "\n".join(x for x in outs if x), "security": security_state()}
 
 
-def apply_groups(groups):
-    meta = read_meta()
+def _apply_groups_unlocked(groups):
+    meta = _read_meta_unlocked()
     reports = []
     for g in groups:
         gid = (g.get("id") or "").strip()
@@ -724,7 +1292,13 @@ def apply_groups(groups):
                 rc = rc2
         reports.append({"id": gid, "ok": rc == 0, "output": text, "note": note,
                         "members": len(members)})
-    write_meta(meta)
+    _write_meta_unlocked(meta)
+    return reports
+
+
+def apply_groups(groups):
+    with LOCK:
+        reports = _apply_groups_unlocked(groups)
     return 200, {"reports": reports, "state": build_state()}
 
 
@@ -752,6 +1326,11 @@ class Handler(BaseHTTPRequestHandler):
 
     def _authorized(self, query):
         tok = self.headers.get("X-Welfare-Token") or ""
+        if urlparse(self.path).path.rstrip("/") == "/api/channels/sync":
+            try:
+                return bool(TOKEN) and secrets.compare_digest(tok, TOKEN)
+            except TypeError:
+                return False
         if not tok:
             auth = self.headers.get("Authorization") or ""
             if auth.lower().startswith("bearer "):
@@ -798,15 +1377,6 @@ class Handler(BaseHTTPRequestHandler):
             self.close_connection = True
             return None
 
-    def _checkin_call(self, action, *args):
-        try:
-            self._json(200, action(*args))
-        except checkin_manager.CheckinError as e:
-            self._json(e.status, {"error": clean(str(e))})
-        except Exception:
-            # Do not expose exceptions that could contain HTTP request credentials.
-            self._json(500, {"error": "签到操作失败（请检查本地配置与文件权限）"})
-
     def _guard(self, need_json=False):
         if not self._host_ok():
             self._json(403, {"error": "Host 不被允许"})
@@ -839,17 +1409,21 @@ class Handler(BaseHTTPRequestHandler):
             return
         if not self._guard():
             return
+        if path == "/api/gateway-keys":
+            try:
+                self._json(*gateway_list())
+            except ApiError as e:
+                self._json(e.status, {"error": str(e)})
+            except Exception:
+                self._json(500, {"error": "密钥列表读取失败"})
+            return
         if path == "/api/state":
             try:
                 self._json(200, build_state())
-            except Exception as e:
-                self._json(500, {"error": "读取状态失败: %s" % clean(str(e))})
-            return
-        if path == "/api/checkin/state":
-            self._checkin_call(checkin_manager.state)
-            return
-        if path == "/api/checkin/export":
-            self._checkin_call(checkin_manager.export)
+            except ApiError as e:
+                self._json(e.status, {"error": str(e)})
+            except Exception:
+                self._json(500, {"error": "读取状态失败（请检查本地配置与文件权限）"})
             return
         self._json(404, {"error": "未知路径"})
 
@@ -865,153 +1439,76 @@ class Handler(BaseHTTPRequestHandler):
             return
         try:
             self._route_post(path, body)
-        except Exception as e:
-            self._json(500, {"error": "执行失败: %s" % clean(str(e))})
+        except ApiError as e:
+            self._json(e.status, {"error": str(e)})
+        except Exception:
+            self._json(500, {"error": "执行失败（请检查本地配置与文件权限）"})
 
     def do_DELETE(self):
         parsed = urlparse(self.path)
         path = parsed.path.rstrip("/")
-        # Keep legacy site/group DELETE calls without Content-Type compatible.
-        if not self._guard(need_json=path.startswith("/api/checkin/")):
+        if not self._guard():
             return
         try:
-            m = re.fullmatch(r"/api/checkin/([^/]+)", path)
+            m = re.fullmatch(r"/api/gateway-keys/([a-zA-Z0-9_-]{1,64})", path)
             if m:
-                body = self._body(allow_empty=True)
-                if body is None or body:
-                    self._json(400, {"error": "删除签到站点只接受空 JSON 对象或空请求体"})
-                    return
-                self._checkin_call(checkin_manager.delete_site, m.group(1))
+                self._json(*gateway_write("remove", {}, m.group(1)))
                 return
-            m = re.match(r"^/api/sites/([a-z0-9_-]+)/key$", path)
+            m = re.fullmatch(r"/api/sites/([a-z0-9_-]+)(/key)?", path)
             if m:
-                sid = m.group(1)
-                if sid not in site_defs():
-                    self._json(404, {"error": "未知站点"})
-                    return
-                delete_env_var(key_var(sid))
-                rc, out, err = magpie("provider", "rm", sid, timeout=90)
-                meta = read_meta()
-                for gid, g in meta["groups"].items():
-                    g["members"] = [x for x in (g.get("members") or []) if x.get("siteId") != sid]
-                write_meta(meta)
-                self._json(200, {"output": (out + err).strip(), "state": build_state()})
+                self._json(*delete_site(m.group(1), key_only=bool(m.group(2))))
                 return
-            m = re.match(r"^/api/sites/([a-z0-9_-]+)$", path)
-            if m:
-                sid = m.group(1)
-                meta = read_meta()
-                if sid not in meta["custom_sites"]:
-                    self._json(400, {"error": "只能删除自定义站点（内置站点请用清空 Key）"})
-                    return
-                del meta["custom_sites"][sid]
-                for gid, g in meta["groups"].items():
-                    g["members"] = [x for x in (g.get("members") or []) if x.get("siteId") != sid]
-                write_meta(meta)
-                delete_env_var(key_var(sid))
-                delete_env_var(base_var(sid))
-                rc, out, err = magpie("provider", "rm", sid, timeout=90)
-                self._json(200, {"output": (out + err).strip(), "state": build_state()})
-                return
-            m = re.match(r"^/api/routes/groups/([a-z0-9_-]+)$", path)
+            m = re.fullmatch(r"/api/routes/groups/([a-z0-9_-]+)", path)
             if m:
                 gid = m.group(1)
-                meta = read_meta()
-                if gid not in meta["groups"]:
-                    self._json(404, {"error": "组不存在"})
-                    return
-                del meta["groups"][gid]
-                write_meta(meta)
-                rc, out, err = magpie("group", "rm", gid, timeout=60)
-                self._json(200, {"output": (out + err).strip(), "state": build_state()})
+                with LOCK:
+                    meta = _read_meta_unlocked()
+                    if gid not in meta["groups"]:
+                        raise ApiError(404, "组不存在")
+                    rc, _, _ = magpie("group", "rm", gid, timeout=60)
+                    if rc:
+                        raise ApiError(502, "组移除失败")
+                    del meta["groups"][gid]
+                    _write_meta_unlocked(meta)
+                self._json(200, {"output": "组已删除", "state": build_state()})
                 return
             self._json(404, {"error": "未知路径"})
-        except Exception as e:
-            self._json(500, {"error": "执行失败: %s" % clean(str(e))})
+        except ApiError as e:
+            self._json(e.status, {"error": str(e)})
+        except Exception:
+            self._json(500, {"error": "执行失败（请检查本地配置与文件权限）"})
 
     def _route_post(self, path, body):
-        if path == "/api/checkin/sites":
-            self._checkin_call(checkin_manager.add_site, body)
+        if path == "/api/channels/sync":
+            self._json(*save_channel(body, sync=True))
             return
-        m = re.fullmatch(r"/api/checkin/([^/]+)/(save|manual|test)", path)
+        if path == "/api/channels/probe":
+            self._json(*probe_models(body))
+            return
+        if path == "/api/gateway-keys":
+            self._json(*gateway_write("add", body))
+            return
+        m = re.fullmatch(r"/api/gateway-keys/([a-zA-Z0-9_-]{1,64})/(rotate|models|accounts|limit)", path)
+        if m:
+            self._json(*gateway_write(m.group(2), body, m.group(1)))
+            return
+        m = re.fullmatch(r"/api/sites/([a-z0-9_-]+)/(save|connect|disconnect|probe)", path)
         if m:
             sid, action = m.groups()
-            actions = {"save": checkin_manager.save_site, "manual": checkin_manager.manual,
-                       "test": checkin_manager.test}
-            self._checkin_call(actions[action], sid, body)
-            return
-        m = re.match(r"^/api/sites/([a-z0-9_-]+)/(save|connect|disconnect)$", path)
-        if m:
-            sid, act = m.group(1), m.group(2)
-            defs = site_defs()
-            if sid not in defs:
-                self._json(404, {"error": "未知站点: %s" % sid})
-                return
-            if act == "connect":
-                code, obj = action_connect(sid)
-                self._json(code, obj)
-                return
-            if act == "disconnect":
+            if action == "probe":
+                self._json(*probe_models(body, sid))
+            elif action == "save":
+                self._json(*save_channel(body, sid=sid))
+            elif action == "connect":
+                self._json(*action_connect(sid))
+            else:
                 code, obj = action_disconnect(sid)
                 if code == 200:
                     obj["state"] = build_state()
                 self._json(code, obj)
-                return
-            # save
-            meta = read_meta()
-            if "baseUrl" in body:
-                base = str(body.get("baseUrl") or "").strip()
-                if base and not re.match(r"^https?://[^\s]+$", base):
-                    self._json(400, {"error": "Base URL 必须是 http(s):// 开头"})
-                    return
-                if base:
-                    write_env_var(base_var(sid), base)
-                if defs[sid]["custom"]:
-                    meta["custom_sites"][sid]["baseUrl"] = base
-            if body.get("apiKey"):
-                key = str(body["apiKey"]).strip()
-                if len(key) < 8:
-                    self._json(400, {"error": "Key 太短"})
-                    return
-                write_env_var(key_var(sid), key)
-            if body.get("name") and defs[sid]["custom"]:
-                meta["custom_sites"][sid]["name"] = str(body["name"]).strip()[:60]
-            if body.get("proto") and defs[sid]["custom"]:
-                proto = str(body["proto"]).strip().lower()
-                if proto in ("openai", "anthropic", "gemini"):
-                    meta["custom_sites"][sid]["proto"] = proto
-            write_meta(meta)
-            self._json(200, {"state": build_state()})
             return
-
         if path == "/api/sites":
-            sid = str(body.get("id") or "").strip().lower()
-            if not ID_RE.match(sid):
-                self._json(400, {"error": "id 只能是小写字母/数字/-/_，2–32 位"})
-                return
-            meta = read_meta()
-            if sid in SITES or sid in meta["custom_sites"]:
-                self._json(409, {"error": "站点 id 已存在"})
-                return
-            name = str(body.get("name") or sid).strip()[:60]
-            base = str(body.get("baseUrl") or "").strip()
-            if base and not re.match(r"^https?://[^\s]+$", base):
-                self._json(400, {"error": "Base URL 必须是 http(s):// 开头"})
-                return
-            proto = str(body.get("proto") or "openai").strip().lower()
-            if proto not in ("openai", "anthropic", "gemini"):
-                proto = "openai"
-            meta["custom_sites"][sid] = {"name": name, "baseUrl": base, "proto": proto}
-            write_meta(meta)
-            if base:
-                write_env_var(base_var(sid), base)
-            if body.get("apiKey"):
-                key = str(body["apiKey"]).strip()
-                if len(key) < 8:
-                    self._json(400, {"error": "Key 太短"})
-                    return
-                write_env_var(key_var(sid), key)
-            self._json(200, {"state": build_state()})
+            self._json(*save_channel(body, create=True))
             return
 
         if path == "/api/routes/groups":
@@ -1019,21 +1516,22 @@ class Handler(BaseHTTPRequestHandler):
             if not ID_RE.match(gid):
                 self._json(400, {"error": "组 id 只能是小写字母/数字/-/_，2–32 位"})
                 return
-            mode, note = normalize_mode(body.get("mode"))
+            mode, note = normalize_mode(body.get("mode", "order"))
             if mode is None:
                 self._json(400, {"error": note})
                 return
-            meta = read_meta()
-            if gid in meta["groups"]:
-                self._json(409, {"error": "组 id 已存在"})
-                return
-            meta["groups"][gid] = {
-                "title": str(body.get("title") or gid).strip()[:60],
-                "desc": str(body.get("desc") or "").strip()[:200],
-                "mode": mode, "members": [], "preset": False,
-            }
-            write_meta(meta)
-            self._json(200, {"note": note, "state": build_state()})
+            with LOCK:
+                meta = _read_meta_unlocked()
+                if gid in meta["groups"]:
+                    raise ApiError(409, "组 id 已存在")
+                meta["groups"][gid] = {
+                    "title": str(body.get("title") or gid).strip()[:60],
+                    "desc": str(body.get("desc") or "").strip()[:200],
+                    "mode": mode, "members": [], "preset": False,
+                }
+                _write_meta_unlocked(meta)
+            hints = pool_authorization_hints(gid)
+            self._json(200, {"note": note, "state": build_state(), **hints})
             return
 
         if path == "/api/routes/apply":
@@ -1073,9 +1571,8 @@ def load_token():
     if not TOKEN:
         os.makedirs(os.path.dirname(TOKENF), exist_ok=True)
         TOKEN = secrets.token_urlsafe(24)
-        with open(TOKENF, "w", encoding="utf-8") as f:
-            f.write(TOKEN + "\n")
-        os.chmod(TOKENF, 0o600)
+        with LOCK:
+            atomic_write(TOKENF, TOKEN + "\n")
     if os.path.exists(ENVF):
         os.chmod(ENVF, 0o600)
 
@@ -1088,7 +1585,12 @@ def main():
     host, _, port = a.listen.rpartition(":")
     if host not in ("127.0.0.1", "localhost"):
         raise SystemExit("只允许绑定 127.0.0.1（红线：零公网暴露）")
-    srv = ThreadingHTTPServer((host, int(port)), Handler)
+    try:
+        srv = ThreadingHTTPServer((host, int(port)), Handler)
+    except OSError as exc:
+        if exc.errno == errno.EADDRINUSE:
+            raise SystemExit("端口已被占用（若已启用 systemd --user 常驻服务，请改用纯隧道模式连接）") from None
+        raise
     srv.daemon_threads = True
     print("welfare-console v2 on http://%s:%s" % (host, port), flush=True)
     try:

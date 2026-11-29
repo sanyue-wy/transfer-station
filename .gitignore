@@ -2,6 +2,9 @@ __pycache__/
 *.pyc
 *.bak.*
 ui.token
+managed_keys.json
+providers.env
+console_meta.json
 checkin_state.json
 welfare/_remote_snapshot/
 .DS_Store
