@@ -25,8 +25,11 @@ from concurrent.futures import ThreadPoolExecutor
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
 
+import checkin_manager
+
 HOME = os.path.expanduser("~")
-WELFARE = os.path.join(HOME, "us-ops", "welfare")
+WELFARE = os.path.expanduser(os.environ.get("WELFARE_DIR") or os.path.join(HOME, "us-ops", "welfare"))
+MAGPIE_STUB = os.environ.get("WELFARE_MAGPIE_STUB") == "1"
 UI_DIR = os.path.join(WELFARE, "ui")
 ENVF = os.path.join(WELFARE, "providers.env")
 MODELS = os.path.join(WELFARE, "models_discovered.txt")
@@ -75,11 +78,102 @@ TOKEN = ""
 
 def clean(text):
     text = re.sub(r"\x1b\[[0-9;]*m", "", text or "")
+    # Scrub complete JSON/header values before individual bearer/session tokens.
+    labels = r"cookie|set-cookie|authorization|new[-_]api[-_]user|apiUser|session"
+    text = re.sub(r'''(?i)(["'](?:''' + labels + r''')["']\s*:\s*)"(?:\\.|[^"\\])*"''',
+                  r'\1"<redacted>"', text)
+    text = re.sub(r"(?i)([\"'](?:" + labels + r")[\"']\s*:\s*)'(?:\\.|[^'\\])*'",
+                  r"\1'<redacted>'", text)
+    text = re.sub(r'''(?i)(["'](?:''' + labels + r''')["']\s*:\s*)(?!["'])([^,}\]\r\n]+)''',
+                  r'\1"<redacted>"', text)
+    text = re.sub(r"(?im)((?<![\w-])(?:" + labels + r")\s*:\s*)[^\r\n]+",
+                  r"\1<redacted>", text)
+    text = re.sub(r'''(?i)((?<![\w-])(?:cookie|authorization|new[-_]api[-_]user|apiUser)\s*=\s*)(?:"[^"\r\n]*"|'[^'\r\n]*'|[^\r\n,}]+)''',
+                  r"\1<redacted>", text)
+    text = re.sub(r'''(?i)(\bsession\s*=\s*)(?:"[^"\r\n]*"|'[^'\r\n]*'|[^;\s,"'}]+)''',
+                  r"\1<redacted>", text)
+    text = re.sub(r'''(?i)\bBearer[ \t]+[^\s,"'<>}\]]+''', "Bearer <redacted>", text)
     text = re.sub(r"sk-[A-Za-z0-9._~-]{8,}", "<redacted>", text)
     return text[-24000:]
 
 
+checkin_manager.init(base_dir=WELFARE, clean=clean, id_re=ID_RE)
+
+# The local stub is in-memory only; even unknown commands must never reach a shell.
+_STUB_LOCK = threading.Lock()
+_STUB = {"providers": set(), "disabled": set(), "groups": {},
+         "redact": True, "redactPersonal": False, "limit": None}
+_STUB_MODELS = ("claude-sonnet-5", "gpt-4.1")
+
+
+def _stub_run(cmd):
+    with _STUB_LOCK:
+        if cmd[:len(MAGPIE)] == MAGPIE:
+            args = cmd[len(MAGPIE):]
+            if args[:1] == ["models"]:
+                return 0, "\n".join("%s/%s" % (sid, model)
+                                    for sid in sorted(_STUB["providers"])
+                                    for model in _STUB_MODELS), ""
+            if args[:1] == ["provider"] and len(args) >= 2:
+                act = args[1]
+                if act in ("rm", "off", "on") and len(args) >= 3:
+                    sid = args[2]
+                    if act == "rm":
+                        _STUB["providers"].discard(sid)
+                        _STUB["disabled"].discard(sid)
+                    elif sid not in _STUB["providers"]:
+                        return 1, "", "no provider"
+                    elif act == "off":
+                        _STUB["disabled"].add(sid)
+                    else:
+                        _STUB["disabled"].discard(sid)
+                    return 0, "STUB: provider updated", ""
+                return (0, "STUB: provider present", "") if act in _STUB["providers"] else (1, "", "no provider")
+            if args[:1] == ["group"] and len(args) >= 2:
+                act = args[1]
+                if act in ("add", "set", "rm") and len(args) >= 3:
+                    gid = args[2]
+                    if act == "rm":
+                        _STUB["groups"].pop(gid, None)
+                    else:
+                        _STUB["groups"][gid] = list(args[3:])
+                    return 0, "STUB: group updated", ""
+                return (0, "STUB: group present", "") if act in _STUB["groups"] else (1, "", "no group")
+            if args[:2] == ["settings", "get"] and len(args) >= 3:
+                return 0, "on" if _STUB.get(args[2]) else "off", ""
+            if args[:2] == ["settings", "set"] and len(args) >= 4:
+                _STUB[args[2]] = args[3] == "on"
+                return 0, "STUB: setting updated", ""
+            if args[:2] == ["gateway-key", "limit"] and len(args) >= 4:
+                act = args[3]
+                if act == "off":
+                    _STUB["limit"] = None
+                elif act == "day":
+                    _STUB["limit"] = (int(args[args.index("--tokens") + 1]),
+                                      float(args[args.index("--cost") + 1]))
+                elif act == "list":
+                    if _STUB["limit"] is None:
+                        return 0, "no limit", ""
+                    tokens, cost = _STUB["limit"]
+                    return 0, "Tokens 0 used of %s\nCost $0.0000 used of $%s\nWindow day\nState on" % (tokens, cost), ""
+                return 0, "STUB: limit updated", ""
+            return 0, "STUB: command completed", ""
+        if cmd[:2] == ["bash", ADD_PROVIDER] and len(cmd) >= 3:
+            _STUB["providers"].add(cmd[2])
+            _STUB["disabled"].discard(cmd[2])
+            return 0, "STUB: provider connected", ""
+        if cmd[:2] == ["bash", STATUS_SH]:
+            return 0, json.dumps({"checks": [
+                {"group": "上游", "name": "magpie-stub", "status": "PASS",
+                 "http": 200, "latencyMs": 1}]}), ""
+        if "logs" in cmd:
+            return 0, "STUB: route fallback restored", ""
+        return 0, "STUB: command completed", ""
+
+
 def run(cmd, timeout=300, input_text=None):
+    if MAGPIE_STUB:
+        return _stub_run(cmd)
     try:
         p = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout,
                            input=input_text)
@@ -454,14 +548,17 @@ def action_drill(gid=None):
 
     env = read_env()
     creds = {}
-    try:
-        with open(os.path.join(HOME, "us-ops", "credentials.env"), "r", encoding="utf-8") as f:
-            for line in f:
-                if "=" in line and not line.startswith("#"):
-                    k, v = line.strip().split("=", 1)
-                    creds[k] = v
-    except FileNotFoundError:
-        pass
+    if MAGPIE_STUB:
+        creds["MAGPIE_KEY_LOCAL_PC"] = "stub-gateway-credential"
+    else:
+        try:
+            with open(os.path.join(HOME, "us-ops", "credentials.env"), "r", encoding="utf-8") as f:
+                for line in f:
+                    if "=" in line and not line.startswith("#"):
+                        k, v = line.strip().split("=", 1)
+                        creds[k] = v
+        except FileNotFoundError:
+            pass
     gw_key = creds.get("MAGPIE_KEY_LOCAL_PC") or creds.get("MAGPIE_KEY_CHINA_CCR")
     if not gw_key:
         return 400, {"error": "缺少网关 Key（credentials.env 中无 MAGPIE_KEY_LOCAL_PC / MAGPIE_KEY_CHINA_CCR）"}
@@ -474,27 +571,32 @@ def action_drill(gid=None):
         result["error"] = "无法禁用组首成员: " + result["disableOutput"]
         return 200, result
     try:
-        import urllib.error
-        import urllib.request
-        req = urllib.request.Request(
-            GATEWAY + "/v1/chat/completions",
-            data=json.dumps({"model": "group/" + gid2,
-                             "messages": [{"role": "user", "content": "只回复OK"}],
-                             "max_tokens": 8, "stream": False}).encode(),
-            headers={"Content-Type": "application/json",
-                     "Authorization": "Bearer " + gw_key},
-            method="POST")
-        try:
-            with urllib.request.urlopen(req, timeout=90) as r:
-                body = r.read(20000).decode("utf-8", "replace")
-                result["httpStatus"] = r.status
-        except urllib.error.HTTPError as e:
-            body = e.read(20000).decode("utf-8", "replace")
-            result["httpStatus"] = e.code
-        except Exception as e:
-            body = ""
-            result["httpStatus"] = 0
-            result["error"] = "探测请求失败: %s" % e
+        if MAGPIE_STUB:
+            body = json.dumps({"model": "group/" + gid2,
+                               "choices": [{"message": {"content": "OK"}}]})
+            result["httpStatus"] = 200
+        else:
+            import urllib.error
+            import urllib.request
+            req = urllib.request.Request(
+                GATEWAY + "/v1/chat/completions",
+                data=json.dumps({"model": "group/" + gid2,
+                                 "messages": [{"role": "user", "content": "只回复OK"}],
+                                 "max_tokens": 8, "stream": False}).encode(),
+                headers={"Content-Type": "application/json",
+                         "Authorization": "Bearer " + gw_key},
+                method="POST")
+            try:
+                with urllib.request.urlopen(req, timeout=90) as r:
+                    body = r.read(20000).decode("utf-8", "replace")
+                    result["httpStatus"] = r.status
+            except urllib.error.HTTPError as e:
+                body = e.read(20000).decode("utf-8", "replace")
+                result["httpStatus"] = e.code
+            except Exception as e:
+                body = ""
+                result["httpStatus"] = 0
+                result["error"] = "探测请求失败: %s" % e
         result["response"] = clean(body)[:2000]
         result["ok"] = result.get("httpStatus") == 200
         try:
@@ -656,22 +758,54 @@ class Handler(BaseHTTPRequestHandler):
                 tok = auth[7:].strip()
         if not tok:
             tok = (query.get("t") or [""])[0]
-        return bool(TOKEN) and secrets.compare_digest(tok, TOKEN)
+        try:
+            return bool(TOKEN) and secrets.compare_digest(tok, TOKEN)
+        except TypeError:
+            return False
 
     def _host_ok(self):
         host = (self.headers.get("Host") or "").split(":")[0].strip("[]").lower()
         return host in ("127.0.0.1", "localhost", "::1")
 
-    def _body(self):
-        length = int(self.headers.get("Content-Length") or 0)
-        if length <= 0 or length > 1 << 20:
+    def _body(self, allow_empty=False):
+        lengths = self.headers.get_all("Content-Length") or []
+        raw = lengths[0].strip() if len(lengths) == 1 else ""
+        if self.headers.get("Transfer-Encoding") or len(lengths) > 1:
+            self.close_connection = True
             return None
-        if "application/json" not in (self.headers.get("Content-Type") or ""):
+        if not lengths and allow_empty:
+            return {}
+        if not re.fullmatch(r"[0-9]+", raw):
+            self.close_connection = True
             return None
         try:
-            return json.loads(self.rfile.read(length).decode("utf-8"))
-        except Exception:
+            length = int(raw)
+        except ValueError:
+            self.close_connection = True
             return None
+        if length == 0 and allow_empty:
+            return {}
+        if length <= 0 or length > 1 << 20:
+            self.close_connection = True
+            return None
+        if (self.headers.get("Content-Type") or "").split(";", 1)[0].strip().lower() != "application/json":
+            self.close_connection = True
+            return None
+        try:
+            body = json.loads(self.rfile.read(length).decode("utf-8"))
+            return body if isinstance(body, dict) else None
+        except Exception:
+            self.close_connection = True
+            return None
+
+    def _checkin_call(self, action, *args):
+        try:
+            self._json(200, action(*args))
+        except checkin_manager.CheckinError as e:
+            self._json(e.status, {"error": clean(str(e))})
+        except Exception:
+            # Do not expose exceptions that could contain HTTP request credentials.
+            self._json(500, {"error": "签到操作失败（请检查本地配置与文件权限）"})
 
     def _guard(self, need_json=False):
         if not self._host_ok():
@@ -683,7 +817,7 @@ class Handler(BaseHTTPRequestHandler):
             return False
         if need_json:
             ct = self.headers.get("Content-Type") or ""
-            if "application/json" not in ct:
+            if ct.split(";", 1)[0].strip().lower() != "application/json":
                 self._json(415, {"error": "需要 Content-Type: application/json"})
                 return False
         return True
@@ -711,6 +845,12 @@ class Handler(BaseHTTPRequestHandler):
             except Exception as e:
                 self._json(500, {"error": "读取状态失败: %s" % clean(str(e))})
             return
+        if path == "/api/checkin/state":
+            self._checkin_call(checkin_manager.state)
+            return
+        if path == "/api/checkin/export":
+            self._checkin_call(checkin_manager.export)
+            return
         self._json(404, {"error": "未知路径"})
 
     # --- POST / DELETE ---
@@ -729,11 +869,20 @@ class Handler(BaseHTTPRequestHandler):
             self._json(500, {"error": "执行失败: %s" % clean(str(e))})
 
     def do_DELETE(self):
-        if not self._guard():
-            return
         parsed = urlparse(self.path)
         path = parsed.path.rstrip("/")
+        # Keep legacy site/group DELETE calls without Content-Type compatible.
+        if not self._guard(need_json=path.startswith("/api/checkin/")):
+            return
         try:
+            m = re.fullmatch(r"/api/checkin/([^/]+)", path)
+            if m:
+                body = self._body(allow_empty=True)
+                if body is None or body:
+                    self._json(400, {"error": "删除签到站点只接受空 JSON 对象或空请求体"})
+                    return
+                self._checkin_call(checkin_manager.delete_site, m.group(1))
+                return
             m = re.match(r"^/api/sites/([a-z0-9_-]+)/key$", path)
             if m:
                 sid = m.group(1)
@@ -781,6 +930,16 @@ class Handler(BaseHTTPRequestHandler):
             self._json(500, {"error": "执行失败: %s" % clean(str(e))})
 
     def _route_post(self, path, body):
+        if path == "/api/checkin/sites":
+            self._checkin_call(checkin_manager.add_site, body)
+            return
+        m = re.fullmatch(r"/api/checkin/([^/]+)/(save|manual|test)", path)
+        if m:
+            sid, action = m.groups()
+            actions = {"save": checkin_manager.save_site, "manual": checkin_manager.manual,
+                       "test": checkin_manager.test}
+            self._checkin_call(actions[action], sid, body)
+            return
         m = re.match(r"^/api/sites/([a-z0-9_-]+)/(save|connect|disconnect)$", path)
         if m:
             sid, act = m.group(1), m.group(2)

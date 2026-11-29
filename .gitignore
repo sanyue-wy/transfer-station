@@ -2,5 +2,7 @@ __pycache__/
 *.pyc
 *.bak.*
 ui.token
+checkin_state.json
+welfare/_remote_snapshot/
 .DS_Store
 Thumbs.db
