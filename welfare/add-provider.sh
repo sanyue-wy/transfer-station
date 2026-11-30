@@ -7,18 +7,19 @@
 #   ./add-provider.sh --all             接入 providers.env 里所有已填 Key 的站点
 #
 # 红线:
-#   * Key 只从 providers.env（600）读取，不打印、不写日志、不进命令行参数；
+#   * Key 从私有 providers.env 或受控 --create-only 的 stdin 读取；不输出到宿主 argv；
 #   * Key 为空直接跳过，绝不创建空 Provider / 假 Key；
 #   * 修改 Magpie 前自动把 /opt/magpie-us/config 打成 root-only 备份。
 #
-# 说明: Magpie 0.1.4685 的 provider add 不接受 stdin/环境变量传 Key。
-#   本脚本用 `sh -c` 从 stdin 读入 Key 再 exec，Key 不出现在宿主机
-#   docker exec 的命令行里；容器内 magpie 进程的 argv 仍有极短窗口可见，
-#   这是当前版本已知的残留风险（交付清单里已注明）。
+# 说明: 保留已存在的 OpenAI add url/key 拼写，不推断生产版本或更新能力。
+#   stdin 桥接不把 Key 放入宿主 docker argv；容器内 magpie argv 仍短暂可见。
+#   不支持 proto/models/已有 Key 或 URL 替换，不删除后重建。
 
+set +x
 set -uo pipefail
+umask 077
 
-WELFARE_DIR="$HOME/us-ops/welfare"
+WELFARE_DIR="${WELFARE_DIR:-$HOME/us-ops/welfare}"
 ENV_FILE="$WELFARE_DIR/providers.env"
 DISC_FILE="$WELFARE_DIR/models_discovered.txt"
 BACKUP_DIR="/opt/magpie-us/backups"
@@ -73,12 +74,6 @@ custom_ids() {
   done
 }
 
-[ -f "$ENV_FILE" ] || die "缺少 $ENV_FILE"
-[ "$(stat -c %a "$ENV_FILE")" = "600" ] || note "警告: $ENV_FILE 权限不是 600（建议 chmod 600）"
-
-# shellcheck disable=SC1090
-set -a; . "$ENV_FILE"; set +a
-
 key_of() { local v=${KEY_VAR[$1]:-}; [ -n "$v" ] || v=$(var_for "$1" _API_KEY); printf '%s' "${!v:-}"; }
 base_of() {
   local v=${BASE_VAR[$1]:-} b=""
@@ -87,17 +82,65 @@ base_of() {
   [ -n "$b" ] || b="${DEFAULT_BASE[$1]:-}"
   printf '%s' "${b%/}"
 }
-provider_exists() { "${MAGPIE[@]}" provider "$1" >/dev/null 2>&1; }
+provider_exists() {
+  local reply rc
+  reply=$("${MAGPIE[@]}" provider "$1" 2>&1); rc=$?
+  [ "$rc" = 0 ] && return 0
+  if [ "$rc" = 1 ] && [[ "${reply,,}" =~ ^[[:space:]]*no\ provider[[:space:]]*$ ]]; then
+    return 1
+  fi
+  return 2  # permission/timeout/unknown output is NOT absence
+}
 
 backup_magpie() {
   local ts f
-  ts=$(date -u +%Y%m%d-%H%M%S)
-  f="$BACKUP_DIR/config-$ts.tar.gz"
-  sudo -n mkdir -p "$BACKUP_DIR" || die "无法创建 $BACKUP_DIR"
-  sudo -n tar -C /opt/magpie-us -czf "$f" config 2>/dev/null || die "Magpie 配置备份失败，已中止"
-  sudo -n chmod 600 "$f"
-  note "已备份 Magpie 配置: $f (root-only)"
+  ts=$(date -u +%Y%m%d-%H%M%S) || die "无法生成备份时间"
+  sudo -n mkdir -m 700 -p "$BACKUP_DIR" >/dev/null 2>&1 || die "无法创建备份目录"
+  [ "$(sudo -n stat -c '%a:%u' "$BACKUP_DIR" 2>/dev/null)" = '700:0' ] || die "备份目录必须已是 root 私有目录"
+  f=$(sudo -n mktemp "$BACKUP_DIR/config-$ts-XXXXXXXX.tar.gz" 2>/dev/null) || die "无法分配唯一备份"
+  # Retain incomplete archives too. Verify gzip EOF and compare every member
+  # against the frozen source; any difference stops before the Provider write.
+  sudo -n tar -C /opt/magpie-us -czf "$f" config >/dev/null 2>&1 &&
+    sudo -n gzip -t "$f" >/dev/null 2>&1 &&
+    sudo -n tar -C /opt/magpie-us -dzf "$f" >/dev/null 2>&1 &&
+    [ "$(sudo -n stat -c '%a:%u' "$f" 2>/dev/null)" = '600:0' ] || die "配置备份未验证，已中止；保留备份供检查"
+  note "原生配置备份已验证（全部保留）"
 }
+
+# Server-only narrow modes do not source a draft env file or discover models.
+# The server validates URL/DNS/proto/models and journals before invoking these.
+if [ "${1-}" = '--backup-only' ]; then
+  [ "$#" = 1 ] || die "参数非法"
+  backup_magpie
+  exit 0
+fi
+if [ "${1-}" = '--create-only' ]; then
+  [ "$#" = 3 ] && [[ "$2" =~ ^[a-z0-9][a-z0-9_-]{1,31}$ ]] || die "参数非法"
+  id=$2; base=$3
+  [[ "$base" == https://* ]] || die "Base URL 非法"
+  IFS= read -r key || die "缺少 stdin Key"
+  [ "${#key}" -ge 8 ] && [ "${#key}" -le 8192 ] || die "Key 非法"
+  provider_exists "$id"; presence=$?
+  [ "$presence" = 1 ] || die "Provider 已存在或状态未知，拒绝重复创建"
+  backup_magpie
+  if ! printf '%s\n' "$key" | sudo -n docker exec -i magpie-us sh -c '
+      IFS= read -r k || exit 3
+      [ -n "$k" ] || exit 3
+      exec magpie provider add "$1" url="$2" key="$k"
+    ' sh "$id" "$base" >/dev/null 2>&1; then
+    die "Provider 创建未确认；禁止自动重试"
+  fi
+  unset key
+  provider_exists "$id" || die "Provider 创建读回未确认；禁止自动重试"
+  note "Provider 创建已读回确认"
+  exit 0
+fi
+
+[ -f "$ENV_FILE" ] && [ ! -L "$ENV_FILE" ] || die "缺少常规 env 文件"
+[ "$(stat -c %a "$ENV_FILE")" = 600 ] || die "env 权限必须为 600"
+# Historical manual mode only; server modes above never evaluate env text.
+# shellcheck disable=SC1090
+set -a; . "$ENV_FILE"; set +a
 
 discover_models() {
   local id=$1 tmp
@@ -140,11 +183,12 @@ add_one() {
     note "跳过 $id: 未配置 Base URL（请从该站控制台复制到 ${BASE_VAR[$id]}）"
     return 0
   fi
-  if provider_exists "$id"; then
-    note "跳过 $id: Magpie 中已存在，刷新模型列表"
-    record_models "$id"
+  provider_exists "$id"; presence=$?
+  if [ "$presence" = 0 ]; then
+    note "跳过 $id: Magpie 中已存在（未替换 Key/URL）"
     return 0
   fi
+  [ "$presence" = 1 ] || { note "Provider 状态未知，拒绝创建"; return 1; }
 
   printf '接入 %-14s %s\n' "$id" "$base"
   # Key 经 stdin 进入容器内 shell，再 exec 给 magpie；不出现在宿主机 docker exec argv。
@@ -152,11 +196,12 @@ add_one() {
       IFS= read -r k || exit 3
       [ -n "$k" ] || exit 3
       exec magpie provider add "$1" url="$2" key="$k"
-    ' sh "$id" "$base"; then
-    note "✓ $id 已接入"
+    ' sh "$id" "$base" >/dev/null 2>&1; then
+    provider_exists "$id" || { note "Provider 读回未确认，禁止自动重试"; return 1; }
+    note "$id 已接入"
     record_models "$id"
   else
-    note "✗ $id 接入失败（Key/Base URL/站点状态都可能是原因；不会写入空 Provider）"
+    note "$id 接入未确认，禁止自动重试"
     return 1
   fi
 }
@@ -172,7 +217,8 @@ if [ "$MODE" = "--list" ]; then
     key=$(key_of "$id"); base=$(base_of "$id")
     k="空"; p="未接入"
     [ -n "$key" ] && k="已填"
-    provider_exists "$id" && p="已接入"
+    provider_exists "$id"; presence=$?
+    case "$presence" in 0) p="已接入";; 1) p="未接入";; *) p="未知";; esac
     printf '%-14s %-8s %-9s %s\n' "$id" "$k" "$p" "${base:-<未配置>}"
   done
   exit 0
@@ -199,7 +245,9 @@ will_change=0
 for id in "${targets[@]}"; do
   [ -n "$(key_of "$id")" ] || continue
   [ -n "$(base_of "$id")" ] || continue
-  provider_exists "$id" || { will_change=1; break; }
+  provider_exists "$id"; presence=$?
+  [ "$presence" != 2 ] || die "Provider 查询失败，未做任何写入"
+  [ "$presence" = 0 ] || will_change=1
 done
 [ "$will_change" = 1 ] && backup_magpie
 

@@ -14,6 +14,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
 import unittest
 from unittest import mock
 import urllib.error
@@ -23,7 +24,11 @@ import urllib.response
 
 sys.dont_write_bytecode = True  # importing backend must not leave cache files in the repo
 ROOT = Path(__file__).resolve().parents[1]
-SERVER = ROOT / "welfare" / "ui" / "server.py"
+# Optional copied-code/fixed-port acceptance; runtime is still fresh for EVERY test.
+SERVER = Path(os.environ.get("WELFARE_TEST_SERVER", ROOT / "welfare/ui/server.py")).resolve()
+TEST_PORT = int(os.environ.get("WELFARE_TEST_PORT", "0"))
+if TEST_PORT not in (0, 3439):
+    raise ValueError("Only the default random port or isolated deployment port 3439 is supported")
 PUBLIC_DNS = [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("8.8.8.8", 443))]
 SECRET = "synthetic-" + "upstream-key-not-real"
 
@@ -49,7 +54,7 @@ class Response:
 class GatewayTests(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory(prefix="welfare-test-")
-        self.addCleanup(self.tmp.cleanup)
+        self.addCleanup(self.cleanup_runtime)
         self.base = Path(self.tmp.name)
         self.env = mock.patch.dict(os.environ, {
             "HOME": str(self.base / "home"), "USERPROFILE": str(self.base / "home"),
@@ -76,11 +81,18 @@ class GatewayTests(unittest.TestCase):
         # Load old metadata BEFORE startup: unknown check-in data must be harmless.
         Path(self.s.META).write_text(json.dumps({"legacy_checkin": {"unknown": True}}), encoding="utf-8")
         self.s.load_token()
-        self.http = self.s.ThreadingHTTPServer(("127.0.0.1", 0), self.s.Handler)
+        self.http = self.s.ThreadingHTTPServer(("127.0.0.1", TEST_PORT), self.s.Handler)
         self.http.daemon_threads = True
         self.thread = threading.Thread(target=self.http.serve_forever, daemon=True)
         self.thread.start()
         self.addCleanup(self.stop_http)
+
+    def cleanup_runtime(self):
+        if (self.base / "welfare" / "provider-backups").exists():
+            self.tmp._finalizer.detach()
+            print("PROVIDER_BACKUP_HOME=" + str(self.base))
+        else:
+            self.tmp.cleanup()
 
     def stop_http(self):
         self.http.shutdown()
@@ -249,9 +261,10 @@ class GatewayTests(unittest.TestCase):
         self.assertEqual(service["Service"]["UMask"], "0077")
 
     def test_invalid_sync_is_atomic(self):
-        invalid = ({"connect": "yes"}, {"proto": []}, {"models": "wrong"},
-                   {"apiKey": "line\nbreak"}, {"baseUrl": "https://example.com/$(bad)"},
-                   {"models": ["--option"]}, {"name": None}, {"id": "X"})
+        invalid = ({"connect": "yes"}, {"connect": 1}, {"proto": []}, {"proto": True},
+                   {"models": "wrong"}, {"models": [1]}, {"apiKey": "line\nbreak"},
+                   {"baseUrl": "https://example.com/$(bad)"}, {"models": ["--option"]},
+                   {"name": None}, {"id": "X"}, {"id": None}, {"id": 123}, {"id": "a" * 33})
         for changes in invalid:
             body = {"id": "invalid-id", "name": "Invalid", "baseUrl": "https://api.example.com",
                     "apiKey": SECRET, "proto": "openai", "models": [], "connect": True, **changes}
@@ -262,12 +275,16 @@ class GatewayTests(unittest.TestCase):
     def test_protocol_probe_paths_and_headers(self):
         captures = []
         opener = mock.Mock()
-        for proto, base, path, expected in (
-            ("openai", "https://api.example.com/v1", "/v1/models", {"authorization": "Bearer " + SECRET}),
-            ("anthropic", "https://api.example.com/v1", "/v1/models",
-             {"x-api-key": SECRET, "anthropic-version": "2023-06-01"}),
-            ("gemini", "https://api.example.com", "/v1beta/models", {"x-goog-api-key": SECRET}),
-            ("gemini", "https://api.example.com/v1beta", "/v1beta/models", {"x-goog-api-key": SECRET})):
+        cases = []
+        for proto, prefix, expected in (
+            ("openai", "/v1", {"authorization": "Bearer " + SECRET}),
+            ("anthropic", "/v1", {"x-api-key": SECRET, "anthropic-version": "2023-06-01"}),
+            ("gemini", "/v1beta", {"x-goog-api-key": SECRET})):
+            for base_path in ("", "/", prefix, prefix + "/", "/custom/api", "/custom/api/",
+                              "/custom" + prefix, "/custom" + prefix + "/"):
+                path = (base_path.rstrip("/") or prefix) + "/models"
+                cases.append((proto, "https://api.example.com" + base_path, path, expected))
+        for proto, base, path, expected in cases:
             payload = {"models": [{"name": "models/gemini-test"}]} if proto == "gemini" else {
                 "data": [{"id": "model-test"}, {"id": SECRET}]}
             response = Response(json.dumps(payload).encode())
@@ -286,7 +303,7 @@ class GatewayTests(unittest.TestCase):
                 self.assertEqual(response.read_limits, [self.s.PROBE_MAX + 1])
                 self.assertEqual(build.call_args.args[0].proxies, {})
                 self.assertIsInstance(build.call_args.args[1], self.s.NoRedirect)
-        self.assertEqual(len(captures), 4)
+        self.assertEqual(len(captures), 24)
         self.sync()
         with mock.patch.object(self.s.urllib.request, "build_opener", return_value=opener):
             opener.open.side_effect = None
@@ -327,17 +344,22 @@ class GatewayTests(unittest.TestCase):
         self.external.stop()
         try:
             with mock.patch.object(self.s.urllib.request, "build_opener", side_effect=build):
-                code, data = self.request("POST", "/api/channels/probe", {
-                    "baseUrl": "https://api.example.com", "apiKey": SECRET, "proto": "openai"})
-                self.assertEqual(code, 502, data)
-                self.assertEqual(visits, ["https://api.example.com/models"])
+                for proto, prefix in (("openai", "/v1"), ("anthropic", "/v1"), ("gemini", "/v1beta")):
+                    for base_path in ("", "/", prefix + "/", "/custom/api/"):
+                        visits.clear()
+                        code, data = self.request("POST", "/api/channels/probe", {
+                            "baseUrl": "https://api.example.com" + base_path, "apiKey": SECRET, "proto": proto})
+                        self.assertEqual(code, 502, data)
+                        self.assertEqual(visits, ["https://api.example.com" +
+                            (base_path.rstrip("/") or prefix) + "/models"])
         finally:
             self.external.start()
 
     def test_probe_timeout_size_error_no_secret(self):
         opener = mock.Mock()
         for result in (TimeoutError(SECRET), urllib.error.HTTPError("https://api.example.com", 401, SECRET, {}, None),
-                       Response(b"x" * (self.s.PROBE_MAX + 1)), Response(b"not-json")):
+                       Response(b"x" * (self.s.PROBE_MAX + 1)), Response(b"not-json"),
+                       Response(b"[]"), Response(b'{"data":{}}'), Response(b"\xff")):
             opener.open.side_effect = result if isinstance(result, Exception) else None
             opener.open.return_value = result
             with mock.patch.object(self.s.urllib.request, "build_opener", return_value=opener):
@@ -475,7 +497,7 @@ class GatewayTests(unittest.TestCase):
                 ("GET", "/api/gateway-keys", None),
                 ("POST", "/api/gateway-keys", {"name": "production"}),
                 ("POST", "/api/channels/sync", {"id": "production-channel", "name": "Production",
-                 "baseUrl": "https://api.example.com", "apiKey": SECRET, "proto": "openai", "models": [], "connect": True})):
+                 "baseUrl": "https://api.example.com", "apiKey": SECRET, "proto": "openai", "models": ["unsupported-explicit-model"], "connect": True})):
                 code, data = self.request(method, path, body)
                 self.assertEqual(code, 503, data)
                 self.assertNotIn(SECRET, json.dumps(data))
@@ -492,8 +514,11 @@ class GatewayTests(unittest.TestCase):
         self.sync("legacy-anthropic", "anthropic", connect=False)
         self.sync("legacy-gemini", "gemini", connect=False)
         def fake_process(cmd, **kwargs):
-            self.assertEqual(cmd, ["bash", self.s.ADD_PROVIDER, "legacy-openai"])
+            self.assertEqual(cmd, ["bash", self.s.ADD_PROVIDER, "--create-only", "legacy-openai", "https://api.example.com/v1"])
+            self.assertEqual(kwargs["input"], SECRET + "\n")
+            self.assertEqual(kwargs["env"]["WELFARE_DIR"], self.s.WELFARE)
             self.assertNotIn(SECRET, str(cmd))
+            self.assertNotIn(SECRET, str(kwargs["env"]))
             with self.s._STUB_LOCK:
                 self.s._STUB["providers"]["legacy-openai"] = {"models": ["model-a"]}
             return subprocess.CompletedProcess(cmd, 0, "do not expose raw CLI output", "")
@@ -512,52 +537,40 @@ class GatewayTests(unittest.TestCase):
             code, data = self.request("POST", "/api/sites/legacy-openai/connect", {})
             self.assertEqual(code, 200, data)
             self.assertFalse(data["applied"])
-            self.assertTrue(data["notApplied"])
-            self.assertIn("仅刷新模型", data["output"])
-        self.assertEqual(self.process_mock.call_count, 2)
+            self.assertFalse(data["notApplied"])
+            self.assertIn("未声明替换", data["output"])
+        self.assertEqual(self.process_mock.call_count, 1)
 
     def test_legacy_openai_creation_preserves_unapplied_models_draft(self):
         self.sync("legacy-models", connect=False, models=["requested-draft-model"])
-        def fake_process(cmd, **kwargs):
-            self.assertEqual(cmd, ["bash", self.s.ADD_PROVIDER, "legacy-models"])
-            with self.s._STUB_LOCK:
-                self.s._STUB["providers"]["legacy-models"] = {"models": ["actual-discovered-model"]}
-            return subprocess.CompletedProcess(cmd, 0, "synthetic discovery", "")
-        self.process_mock.side_effect = fake_process
+        before = Path(self.s.META).read_bytes(), Path(self.s.ENVF).read_bytes()
         with mock.patch.object(self.s, "MAGPIE_STUB", False), \
-                mock.patch.object(self.s, "magpie", side_effect=self.synthetic_magpie):
+                mock.patch.object(self.s, "magpie", side_effect=self.synthetic_magpie) as cli:
             code, data = self.request("POST", "/api/sites/legacy-models/connect", {})
-            self.assertEqual(code, 200, data)
-            self.assertFalse(data["applied"])
-            self.assertTrue(data["notApplied"])
-            self.assertTrue(data["pending"])
-            self.assertEqual(data["unappliedFields"], ["models"])
-            self.assertEqual(data["models"], ["requested-draft-model"])
-            self.assertEqual(self.s.discovered_models()["legacy-models"], ["actual-discovered-model"])
-            meta = self.s.read_meta()["channels"]["legacy-models"]
-            self.assertTrue(meta["connect"])
-            self.assertTrue(meta["pending"])
-            self.assertEqual(meta["models"], ["requested-draft-model"])
-            code, state = self.request("GET", "/api/state")
-            self.assertEqual(code, 200, state)
-            row = next(row for row in state["sites"] if row["id"] == "legacy-models")
-            self.assertTrue(row["connected"])
-            self.assertTrue(row["pending"])
-            self.assertEqual(row["models"], ["requested-draft-model"])
-            self.assertEqual(self.request("POST", "/api/sites/legacy-models/connect", {})[0], 503)
-        self.process_mock.assert_called_once()
+            self.assertEqual(code, 503, data)
+            cli.assert_not_called()
+            self.assertNotIn("legacy-models", self.s._STUB["providers"])
+            self.assertEqual(before, (Path(self.s.META).read_bytes(), Path(self.s.ENVF).read_bytes()))
+            self.assertEqual(self.s.read_meta()["channels"]["legacy-models"]["models"], ["requested-draft-model"])
+        self.process_mock.assert_not_called()
 
     def test_legacy_openai_connect_mock_failure_does_not_claim_success(self):
-        self.sync("legacy-failed", connect=False)
+        self.sync("legacy-failed", connect=False, models=[])
         self.process_mock.side_effect = None
         self.process_mock.return_value = subprocess.CompletedProcess([], 1, SECRET, "permission denied")
         before = Path(self.s.META).read_bytes()
         with mock.patch.object(self.s, "MAGPIE_STUB", False), \
                 mock.patch.object(self.s, "magpie", side_effect=self.synthetic_magpie):
             code, data = self.request("POST", "/api/sites/legacy-failed/connect", {})
-            self.assertEqual(code, 502, data)
+            self.assertEqual(code, 503, data)
             self.assertNotIn(SECRET, str(data))
-        self.assertEqual(before, Path(self.s.META).read_bytes())
+            calls = self.process_mock.call_count
+            self.assertEqual(self.request("POST", "/api/sites/legacy-failed/connect", {})[0], 503)
+            self.assertEqual(self.process_mock.call_count, calls)
+        current = self.s.read_meta()
+        self.assertEqual(json.loads(before)["channels"], current["channels"])
+        self.assertEqual(current["magpie_admin_writes"]["intents"]["provider:legacy-failed"]["state"], "unknown")
+        self.assertNotIn(SECRET, json.dumps(current))
 
     def test_delete_missing_provider_is_idempotent_permission_failure_is_not(self):
         original = self.s.magpie
@@ -719,11 +732,189 @@ class GatewayTests(unittest.TestCase):
         self.assertNotEqual(self.s.magpie("group", "set", "new-pool", "models=good/model", "unknown=bad")[0], 0)
         self.assertEqual(before, self.s._STUB["groups"]["new-pool"])
 
+    def test_raw_invalid_json_and_content_length(self):
+        for raw, content_type, length in ((b"{", "application/json", None),
+                                          (b"\xff", "application/json", None),
+                                          (b"{}", "application/json", str((1 << 20) + 1)),
+                                          (b"{}", "text/plain", None)):
+            conn = http.client.HTTPConnection("127.0.0.1", self.http.server_port, timeout=5)
+            try:
+                headers = {"X-Welfare-Token": self.s.TOKEN, "Content-Type": content_type}
+                if length:
+                    headers["Content-Length"] = length
+                conn.request("POST", "/api/channels/sync", raw, headers)
+                response = conn.getresponse()
+                self.assertEqual(response.status, 415 if content_type == "text/plain" else 400)
+                self.assertNotIn(SECRET, response.read().decode("utf-8"))
+            finally:
+                conn.close()
+        self.assertFalse(Path(self.s.ENVF).exists())
+
+    def test_probe_preserves_stored_urls_and_accepts_all_public_ipv6(self):
+        dns = PUBLIC_DNS + [(socket.AF_INET6, socket.SOCK_STREAM, 6, "", ("2606:4700:4700::1111", 443, 0, 0))]
+        opener = mock.Mock()
+        for proto in ("openai", "anthropic", "gemini"):
+            self.sync("persist-" + proto, proto, baseUrl="https://api.example.com/custom/api/")
+            before = (Path(self.s.ENVF).read_bytes(), Path(self.s.META).read_bytes())
+            payload = b'{"models":[{"name":"models/model-a"}]}' if proto == "gemini" else b'{"data":[{"id":"model-a"}]}'
+            opener.open.return_value = Response(payload)
+            with mock.patch.object(self.s, "_resolve_addresses", return_value=dns), \
+                    mock.patch.object(self.s.urllib.request, "build_opener", return_value=opener):
+                code, data = self.request("POST", "/api/sites/persist-" + proto + "/probe", {})
+                self.assertEqual(code, 200, data)
+                self.assertEqual(opener.open.call_args.args[0].full_url, "https://api.example.com/custom/api/models")
+            self.assertEqual(before, (Path(self.s.ENVF).read_bytes(), Path(self.s.META).read_bytes()))
+        self.assertEqual(self.request("GET", "/models")[0], 404)
+
+    def test_all_production_sync_and_managed_writes_503_without_side_effects(self):
+        kid, _ = self.add_key()
+        before = {path.name: path.read_bytes() for path in Path(self.s.WELFARE).iterdir() if path.is_file()}
+        with mock.patch.object(self.s, "MAGPIE_STUB", False):
+            for proto in ("openai", "anthropic", "gemini"):
+                body = {"id": "production-" + proto, "name": "Production", "apiKey": SECRET,
+                        "baseUrl": "https://api.example.com", "proto": proto, "models": ["unsupported-explicit-model"], "connect": True}
+                self.assertEqual(self.request("POST", "/api/channels/sync", body)[0], 503)
+            for action in ("rotate", "models", "accounts", "limit"):
+                self.assertEqual(self.request("POST", "/api/gateway-keys/" + kid + "/" + action, {})[0], 503)
+            self.assertEqual(self.request("DELETE", "/api/gateway-keys/" + kid)[0], 503)
+        self.assertEqual(before, {path.name: path.read_bytes() for path in Path(self.s.WELFARE).iterdir() if path.is_file()})
+        self.process_mock.assert_not_called()
+
     def test_port_conflict_message(self):
         with mock.patch.object(self.s, "ThreadingHTTPServer", side_effect=OSError(errno.EADDRINUSE, "busy")), \
                 mock.patch.object(sys, "argv", ["server.py", "--listen", "127.0.0.1:3431"]):
             with self.assertRaisesRegex(SystemExit, "端口已被占用.*纯隧道"):
                 self.s.main()
+
+
+@unittest.skipUnless(sys.platform == "linux", "real __main__ ownership smoke requires Linux /proc")
+class MainProcessSmokeTests(unittest.TestCase):
+    def test_real_main_guarded_process_and_real_port_conflict_serial(self):
+        with tempfile.TemporaryDirectory(prefix="welfare-main-") as directory:
+            base = Path(directory)
+            home, guard = base / "home", base / "guard"
+            runtime = home / "us-ops/welfare"
+            ui = runtime / "ui"
+            ui.mkdir(parents=True)
+            guard.mkdir()
+            script = ui / "server.py"
+            shutil.copyfile(SERVER, script)
+            shutil.copyfile(SERVER.with_name("magpie_admin.py"), ui / "magpie_admin.py")
+            shutil.copyfile(ROOT / "welfare/ui/index.html", ui / "index.html")
+            marker = base / "guard-loaded"
+            (guard / "sitecustomize.py").write_text(
+                'import os, socket, subprocess, urllib.request\n'
+                'def blocked(*args, **kwargs):\n'
+                '    raise AssertionError("Unexpected outbound network or subprocess in main smoke")\n'
+                'socket.socket.connect = blocked\n'
+                'socket.socket.connect_ex = blocked\n'
+                'socket.create_connection = blocked\n'
+                'socket.getaddrinfo = blocked\n'
+                'urllib.request.OpenerDirector.open = blocked\n'
+                'subprocess.run = blocked\n'
+                'subprocess.Popen = blocked\n'
+                'open(os.environ["WELFARE_GUARD_MARKER"], "w").write("guarded")\n')
+            env = {"HOME": str(home), "USERPROFILE": str(home), "WELFARE_DIR": str(runtime),
+                   "WELFARE_MAGPIE_STUB": "1", "PYTHONPATH": str(guard),
+                   "PYTHONDONTWRITEBYTECODE": "1", "WELFARE_GUARD_MARKER": str(marker),
+                   "PATH": str(guard), "LANG": "C.UTF-8"}
+            with socket.socket() as reservation:
+                reservation.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+                reservation.bind(("127.0.0.1", TEST_PORT))
+                port = reservation.getsockname()[1]
+            def start():
+                return subprocess.Popen([sys.executable, "-s", "-B", str(script), "--listen", "127.0.0.1:" + str(port)],
+                    cwd=str(ui), env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                    stderr=subprocess.STDOUT, text=True, close_fds=True)
+            def owns(proc):
+                if proc.poll() is not None:
+                    return False
+                listeners = set()
+                with open("/proc/net/tcp", encoding="ascii") as stream:
+                    for row in stream:
+                        fields = row.split()
+                        if len(fields) > 9 and fields[1] == "0100007F:{:04X}".format(port) and fields[3] == "0A":
+                            listeners.add(fields[9])
+                sockets = set()
+                for fd in Path("/proc/{}/fd".format(proc.pid)).iterdir():
+                    try:
+                        value = os.readlink(fd)
+                    except FileNotFoundError:
+                        continue
+                    if value.startswith("socket:["):
+                        sockets.add(value[8:-1])
+                return proc.poll() is None and len(listeners) == 1 and listeners <= sockets
+            proc = start()
+            output = ""
+            try:
+                deadline = time.monotonic() + 8
+                while not owns(proc):
+                    self.assertIsNone(proc.poll(), "owned main exited before listening")
+                    self.assertLess(time.monotonic(), deadline, "owned main startup timeout")
+                    time.sleep(0.03)
+                self.assertEqual(marker.read_text(), "guarded")
+                token = (runtime / "ui.token").read_text().strip()
+                for method, path, auth, expected in (
+                    ("GET", "/", False, 401), ("GET", "/api/state", False, 401),
+                    ("GET", "/", True, 200), ("GET", "/api/state", True, 200),
+                    ("GET", "/api/gateway-keys", True, 200), ("GET", "/api/checkin/state", True, 404),
+                    ("POST", "/api/checkin/state", True, 404), ("DELETE", "/api/checkin/state", True, 404)):
+                    self.assertTrue(owns(proc))
+                    conn = http.client.HTTPConnection("127.0.0.1", port, timeout=4)
+                    try:
+                        headers = {"X-Welfare-Token": token} if auth else {}
+                        if method == "POST":
+                            headers["Content-Type"] = "application/json"
+                        conn.request(method, path, "{}" if method == "POST" else None, headers)
+                        response = conn.getresponse()
+                        body = response.read().decode()
+                        self.assertEqual(response.status, expected, (method, path))
+                        if path == "/" and auth:
+                            self.assertNotIn("__TOKEN__", body)
+                            self.assertIn(token, body)
+                        else:
+                            self.assertNotIn(token, body)
+                    finally:
+                        conn.close()
+                    self.assertTrue(owns(proc))
+                conn = http.client.HTTPConnection("127.0.0.1", port, timeout=4)
+                try:
+                    conn.request("GET", "/api/state", headers={"X-Welfare-Token": token, "Host": "evil.example"})
+                    response = conn.getresponse()
+                    self.assertEqual(response.status, 403)
+                    response.read()
+                finally:
+                    conn.close()
+            finally:
+                if proc.poll() is None:
+                    proc.terminate()
+                try:
+                    output = proc.communicate(timeout=4)[0]
+                except subprocess.TimeoutExpired:
+                    proc.kill()
+                    output = proc.communicate(timeout=4)[0]
+            self.assertNotIn((runtime / "ui.token").read_text().strip(), output)
+            self.assertNotIn("Unexpected outbound", output)
+            self.assertFalse(Path("/proc", str(proc.pid)).exists())
+            # A real second __main__ must refuse the occupied port; never kill/reuse it.
+            with socket.socket() as listener:
+                listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+                listener.bind(("127.0.0.1", port))
+                listener.listen(2)
+                conflict = start()
+                try:
+                    output = conflict.communicate(timeout=8)[0]
+                except subprocess.TimeoutExpired:
+                    conflict.kill()
+                    conflict.communicate(timeout=4)
+                    self.fail("conflicting main did not exit")
+                self.assertNotEqual(conflict.returncode, 0)
+                self.assertIn("端口已被占用", output)
+                self.assertIn("纯隧道", output)
+                self.assertGreaterEqual(listener.fileno(), 0)
+                listener.settimeout(0.05)
+                with self.assertRaises(socket.timeout):
+                    listener.accept()
 
 
 if __name__ == "__main__":

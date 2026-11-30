@@ -1,0 +1,92 @@
+{
+  "evidenceVersion": 1,
+  "tag": "v0.1.4685",
+  "scope": "PUBLIC_TAGGED_SOURCE_REVIEW_NOT_DEPLOYED_OBSERVATION",
+  "status": "KEYS_GROUPS_REVIEWED_PROVIDER_BLOCKED",
+  "immutableCommitVerified": false,
+  "runtimeVersionVerified": false,
+  "samples": "Synthetic offline HTTP servers only; no real identity or service sampled",
+  "sourceRoot": "https://raw.githubusercontent.com/yetone/magpie/v0.1.4685/",
+  "sourceDigestsProvidedBy": "scout GitHub Contents API content hashing; main supplied corrections for create ID; 2026-11-30",
+  "sources": [
+    {"path": "internal/gateway/admin.go", "lines": ["39-40", "42-87"], "sha256": null, "digestStatus": "not supplied; authentication source reread by main"},
+    {"path": "internal/gui/providers.go", "lines": ["1983-2218"], "sha256": "2735e7aab8795b1456c6433b64a20290a23244c383ef749a548a57e49a3ae271"},
+    {"path": "internal/provider/provider.go", "sha256": "9100655b1cf17a29ee347028e36ecc5733cc51af8f6e6e977e52e85133cc8b4c"},
+    {"path": "internal/gui/admin.go", "lines": ["48-52", "85-90", "131-140", "176-208", "233-317"], "sha256": "5baca5b7abdd5b7307a9de4900067f34495e3076b500cd521f16712826b7d889"},
+    {"path": "internal/gui/caller_keys.go", "lines": ["69-78", "253-271"], "sha256": "0d992c30feb2a16036205235c6a8bf22ed6db43a2e9d8e73cbc737d4a6dbae79"},
+    {"path": "internal/access/access.go", "lines": ["49-80", "415-437", "523-638", "641-687", "851-864", "1078-1096", "1443-1447", "1471-1474"], "sha256": "8e5b2476e813c5ba43c560e88582eccb032ef20c5278239d4752edf1cea1d387"},
+    {"path": "internal/access/limit.go", "lines": ["16-54", "171-224"], "sha256": "b54440a4c92284c9473f1fb9b62e2864f1b1117a1701a47880d2844b6eaa1837"},
+    {"path": "internal/access/models.go", "lines": ["18-44", "102-104"], "sha256": "ac2349d5eea40bf35c30ccdac5e5f41343ba154d00c44c153cba336eb361ea79"},
+    {"path": "internal/access/accounts.go", "sha256": "4c8d43ff33ec55b24d4087a86eb6b99849a48588ffe6e3d145e1e1b9626b0565"},
+    {"path": "internal/gui/groups.go", "lines": ["23-70", "108-133", "601-622", "660-666"], "sha256": "891ca7dfc591866e5a862654970518167eadcefe2640e0f719521216f619616f"},
+    {"path": "internal/provider/group.go", "lines": ["197-387", "1958-1995", "2088-2089", "2148-2166"], "sha256": "bd34e20fc82a5bedc71e5d1626121d50841acd1de4dbe55992eadb1edf0649e1"}
+  ],
+  "authentication": {
+    "source": "internal/gateway/admin.go:42-87",
+    "header": "Authorization",
+    "scheme": "Bearer",
+    "adminIdentityRequiredOnLoopback": true,
+    "refusedNonemptyHeaders": ["Origin", "Sec-Fetch-Site", "Sec-Fetch-Mode"],
+    "localHostMustMatchOwnHost": true,
+    "preHandlerDenials": [
+      {"status": 401, "code": "admin_key_required"},
+      {"status": 403, "code": "gateway_key_not_admin"},
+      {"status": 403, "code": "admin_browser_refused"},
+      {"status": 403, "code": "admin_host_refused"},
+      {"status": 503, "code": "admin_unavailable"}
+    ],
+    "errorShape": {"error": {"message": "string", "type": "permission_error", "code": "documented denial code"}},
+    "responseCacheControl": "no-store",
+    "upstreamRequestLimitBytes": 4194304,
+    "headersStrippedBeforeGuiHandler": ["Authorization", "X-Api-Key", "X-Goog-Api-Key"]
+  },
+  "localPolicy": {
+    "managementPrefix": "/v1/magpie/admin/",
+    "requestLimitBytes": 1048576,
+    "responseLimitBytes": 1048576,
+    "ioTimeoutSeconds": 10,
+    "networkWatchdogSeconds": 20,
+    "defaultTarget": null,
+    "defaultBackendEnabled": false,
+    "transportTestRoutesAreSyntheticNotOfficialEvidence": true
+  },
+  "operations": {
+    "keys": {"method": "GET", "path": "gateway-keys", "response": "object with keys, accountNames, accountGroups"},
+    "key-add": {"method": "POST", "path": "add-key", "bodyFields": ["name", "readOnly"], "response": "keys wrapper plus top-level secret"},
+    "key-rotate": {"method": "POST", "path": "rotate-key", "bodyFields": ["key"], "response": "keys wrapper plus top-level secret"},
+    "key-remove": {"method": "POST", "path": "remove-key", "bodyFields": ["key"], "response": "keys wrapper; not native idempotent delete"},
+    "key-models": {"method": "POST", "path": "models-key", "bodyFields": ["key", "models"], "emptyArray": "clear restriction; never CLI all"},
+    "key-accounts": {"method": "POST", "path": "accounts-key", "bodyFields": ["key", "accounts"], "emptyArray": "clear account restriction"},
+    "key-limit": {"method": "POST", "path": "limit-key", "bodyFields": ["key", "limit", "index"], "index": "optional integer, targeted replacement/removal", "off": null},
+    "groups": {"method": "GET", "path": "routing-groups", "response": "groups state wrapper"},
+    "group-create": {"method": "POST", "path": "routing-groups/create", "bodyFieldsUsed": ["id", "name", "note", "members", "routing"], "response": "full groups state, not a single group"},
+    "group-update": {"method": "POST", "path": "routing-groups/update", "bodyFieldsUsed": ["id", "name", "note", "members", "routing"], "response": "full groups state; omitted fields preserved"}
+  },
+  "keySemantics": {
+    "createId": "lowercase hex SHA256(UTF-8 secret) first 16 characters; CREATE ONLY",
+    "createIdSource": "internal/access/access.go:597-616,1443-1447,1471-1474 (main correction overrides initial scout inference)",
+    "rotateId": "existing ID retained; do not hash rotated secret for ID",
+    "rows": ["id", "name", "secret", "masked", "created", "readOnly", "admin", "models", "accounts", "condition", "limit", "limits", "gateway", "memory"],
+    "maskedIsNotPrefix": true,
+    "legacyLimitIsNotLimitsArray": true,
+    "writeCanCommitBeforeListFailure": true,
+    "getMayMigrateLegacyLanKey": true,
+    "supportedLimitSubset": "no existing windows or one plain daily window; existing single window updated using index=0; legacy, multiple/scoped/unknown windows blocked"
+  },
+  "groupSemantics": {
+    "members": "native string array provider/model[:effort] or group/id, not local member objects",
+    "update": "top-level merge; omit preserves, arrays/objects replace, null is not omission",
+    "membersSideEffect": "when members is supplied without matched/placed, handler removes both derived fields",
+    "localPolicy": "preserve foreign members; track only last confirmed locally owned members; block match-derived membership changes and unknown routing",
+    "newPool": "local metadata first; native creation only on explicit nonempty apply",
+    "concurrency": "no CAS/ETag evidence; local LOCK is not protection against external writers"
+  },
+  "blockedPendingSourceEvidence": [
+    "Provider complete masked list/save response, exact protocol address mappings and generated ID binding",
+    "Provider models/noModels semantics and native clear-key operation",
+    "Provider save can Fetch within request for about 8 seconds and wait for prefill, plus asynchronous work; never a safe real probe",
+    "native group deletion",
+    "native security settings state and write endpoints",
+    "generic native failure HTTP status mapping, runtime version endpoint and immutable commit identity"
+  ]
+}

@@ -3,8 +3,83 @@
   "version": "0.1.4651",
   "collected": "2026-11-29",
   "scope": "LOCAL reference only; not LightsailUS evidence",
-  "readOnlyCommands": ["magpie --version", "magpie gateway-key --help", "magpie provider --help"],
-  "confirmed": ["gateway-key add/list/rotate/remove/models/accounts/limit/groups/issue spelling", "--json shown for issue only, not add/rotate/list", "provider add <name> k=v placeholder syntax only"],
-  "unconfirmed": ["Production CLI version and syntax", "JSON or text output schemas", "Provider protocol fields for anthropic/gemini", "Existing provider key/url replacement semantics"],
-  "policy": "No real key/provider mutation, no credential access. New production capabilities fail closed. STUB JSON is synthetic internal adapter data, never asserted as real CLI output."
+  "readOnlyCommands": [
+    "magpie --version",
+    "magpie gateway-key --help",
+    "magpie provider --help"
+  ],
+  "confirmed": [
+    "gateway-key add/list/rotate/remove/models/accounts/limit/groups/issue spelling",
+    "--json shown for issue only, not add/rotate/list",
+    "provider add <name> k=v placeholder syntax only"
+  ],
+  "unconfirmed": [
+    "Production CLI version and syntax",
+    "JSON or text output schemas",
+    "Provider protocol fields for anthropic/gemini",
+    "Existing provider key/url replacement semantics"
+  ],
+  "policy": "No real key/provider mutation, no credential access. New production capabilities fail closed. STUB JSON is synthetic internal adapter data, never asserted as real CLI output.",
+  "remoteEvidence": {
+    "requestedVersion": "0.1.4685 (prompt only; not collected or verified)",
+    "status": "BLOCKED: no remote access or automatic evidence collection in this local-only round",
+    "userSuppliedRedactedEvidenceRequired": [
+      "Version-matched gateway-key/provider help and relevant protocol configuration source",
+      "Real success/error output shapes for list/add/rotate/remove and provider operations, without credentials",
+      "Evidence of existing-provider key/url/protocol/models replacement and disconnect semantics",
+      "Evidence of secret single-return and gateway-key models/accounts/limits behavior"
+    ],
+    "releaseGate": "Help alone does not prove schemas or lift production 503. No guessed --json/proto/upsert flags, real key creation/rotation, remote writes or backup deletion."
+  },
+  "adminSourceReview": {
+    "tag": "v0.1.4685",
+    "reviewDate": "2026-11-30",
+    "scope": "PUBLIC_SOURCE_REVIEW_ONLY; all HTTP samples synthetic",
+    "fixture": "magpie-admin-v0.1.4685-schema.json",
+    "immutableCommitVerified": false,
+    "productionRuntimeVersionVerified": false,
+    "productionRequests": "NOT_RUN; no real identity/configuration accessed",
+    "supportedOffline": [
+      "Keys (create ID corrected by main using access.go SHA256 rule)",
+      "Groups controlled apply"
+    ],
+    "blocked": [
+      "Provider complete schemas/protocol conversion/clear-key",
+      "native group deletion",
+      "security settings",
+      "unverified or multi-window limits"
+    ],
+    "gate": "Explicit backend + literal-loopback URL + dedicated private identity + exact capability-fixture SHA256. Default remains closed; no CLI fallback.",
+    "correction": "Initial scout separate-random-ID inference superseded by main access.go:597-616,1443-1447,1471-1474; CREATE ID=SHA256(UTF-8 secret) lower hex[:16], rotate retains ID."
+  },
+  "hybridProviderControlFlow": {
+    "date": "2026-11-30",
+    "scope": "LOCAL SOURCE AND MOCK CONTROL-FLOW ONLY; not production capability evidence",
+    "sources": [
+      "Existing welfare/add-provider.sh OpenAI provider add <id> url=<base> key=<value> path; no new protocol/update flags inferred",
+      "welfare/ui/server.py controlled CLI/helper/env branch, separate from admin Keys/Groups",
+      "tests/test_hybrid_provider.py real UI handlers with synthetic CLI and fake-sudo helper commands"
+    ],
+    "supportedOffline": [
+      "Disconnected local drafts for openai/anthropic/gemini; pending is not native application",
+      "Confirmed-absent OpenAI creation with no explicit models; Key via helper stdin and strict presence readback",
+      "Confirmed remove before local disconnect/clear/nonpreset delete; preset update 200 and whole delete 409",
+      "Mixed Groups cleanup only through admin adapter for target-bound confirmed owned members, preserving foreign members",
+      "Unknown CLI query is not absence; failed model query/cache is not an authoritative empty catalog",
+      "Private backups precede writes; payload-free Provider intent/unknown persists and blocks automatic retry"
+    ],
+    "closedBeforeNativeWrite": [
+      "Native anthropic/gemini creation, explicit models application and existing Provider Key/URL/protocol/models replacement",
+      "Provider admin write API, unsafe or unowned Group cleanup, CLI Groups fallback in mixed mode",
+      "Legacy mixed-mode drill/upstreams/security operations, automatic retries and remove/recreate compensation"
+    ],
+    "limitations": [
+      "Native helper backup commands are tested with fake commands only; production filesystem, privileges, backup completeness and runtime version remain unverified",
+      "Local env/meta backup is not a cross-file or cross-system transaction; failed/incomplete backup artifacts are retained",
+      "Host argv/environment do not carry the new Provider Key; the native container Magpie argv remains visible to sufficiently privileged local observers",
+      "No real Magpie, sudo, Docker, SSH, service, management endpoint, supplier or paid inference was invoked"
+    ],
+    "frontend": "Six original view containers and theme values, managed-only write controls, one-time DOM secret lifecycle and manual clipboard are covered by native Node vm/root-handler tests; actual browser visual acceptance NOT_RUN",
+    "releaseGate": "Original provenance and frozen admin schema remain unchanged. No production version/identity inferred. Independent dynamic acceptance and real deployment NOT_RUN."
+  }
 }

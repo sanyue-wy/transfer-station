@@ -1,0 +1,510 @@
+{
+  "formatVersion": 1,
+  "recordDate": "2026-11-30",
+  "recordedUtc": "2026-11-30T08:07:59.629764+00:00",
+  "status": "LOCAL_BUILDER_COMPLETE_PRODUCTION_NOT_RUN",
+  "repository": {
+    "path": "/home/sanyue/projects/transfer-station",
+    "branch": "feat/remote-pool-gateway",
+    "baseCommit": "e3b277151b9c0edc35af5627443a08336c0a1ae5",
+    "uncommittedWorkPreserved": true,
+    "stagingEmpty": true,
+    "stageCommitPushResetCleanCheckout": "NOT_RUN"
+  },
+  "thisCloseoutChangedFiles": [
+    "/home/sanyue/projects/transfer-station/生产手动发布与验收清单.md",
+    "/home/sanyue/projects/transfer-station/本地编辑与远程部署.md",
+    "/home/sanyue/projects/transfer-station/阶段二交付记录.json"
+  ],
+  "hashPolicy": {
+    "algorithm": "SHA256",
+    "testedAssets": "Fixed before this round; planner-reviewed source and tests unchanged",
+    "documents": "After result-only edits; all runbook command blocks preserved",
+    "manifestSelfHash": "EXCLUDED_NO_SELF_REFERENCE",
+    "sensitiveProductionValues": "NOT_READ_NOT_COPIED_NOT_HASHED",
+    "archiveScope": "SYNTHETIC_LOCAL_TESTS_ONLY"
+  },
+  "testedSourceAndFixtureSha256": {
+    "/home/sanyue/projects/transfer-station/.gitignore": "ef122bdc6465285a5a0e5de64cfce44945b133d446e6de7e579f366af6f3a4a4",
+    "/home/sanyue/projects/transfer-station/deploy-welfare.bat": "de0458ea52fa8de1a0d464df1d456d351428f38cf30bdd404a692b5a880c99e1",
+    "/home/sanyue/projects/transfer-station/deploy-welfare.sh": "7fc547ee6fb0027b78bc8618de96d63b6cb20bbcd12130d9b9466b03046d6bd4",
+    "/home/sanyue/projects/transfer-station/tests/fixtures/magpie-admin-v0.1.4685-schema.json": "46375916669e0ce008206bc77ce01761022570d6868a8411f1c449ff5f8314b1",
+    "/home/sanyue/projects/transfer-station/tests/fixtures/provenance.json": "dd7045e8ad23cbba72d9fefcaf785ba55d3d06069d5fab8a80471ba73063ea6e",
+    "/home/sanyue/projects/transfer-station/tests/frontend_vm.js": "0d9ad839b0440bc999411d1bd4bf5547a44f331786071f897cbaea39bfe9ed01",
+    "/home/sanyue/projects/transfer-station/tests/test_deploy.py": "fda439382d69469b8d8809bf3ee3fce78ad177807f42e84b750f1b810fa86f12",
+    "/home/sanyue/projects/transfer-station/tests/test_frontend.py": "bcdcf0435e5a34e02a8d5f61119195e9e0fda690c89590c9f7d2f1201838256c",
+    "/home/sanyue/projects/transfer-station/tests/test_gateway.py": "fadf0277ba45f099726e201a1e46870d9766c540a2e8a61ec09ddb0bbc5bb25b",
+    "/home/sanyue/projects/transfer-station/tests/test_hybrid_provider.py": "4223aa2271a8acbfe13f8e414f22385441a9bbbfd57a4dfc2d183d8d909b2d5e",
+    "/home/sanyue/projects/transfer-station/tests/test_magpie_admin.py": "d90dd195f6d033a55b7d2188fec3eb4f3df4c773657d43978485b782386162f6",
+    "/home/sanyue/projects/transfer-station/tests/test_runbook.py": "9713c846b1218f335ab17c5672301c7a50fb67d2e51aba9ce53c3d3f3e9d473c",
+    "/home/sanyue/projects/transfer-station/welfare-ui.bat": "971f14e695fcc8f0a6a41b6e9d22c7aa0b7cdf1e368088ae346880a0215d171a",
+    "/home/sanyue/projects/transfer-station/welfare/README.md": "acc84d24376fe7a9c1bc367ce96c16c86d44fcd28a7ae5279ace9e92d16e12cf",
+    "/home/sanyue/projects/transfer-station/welfare/add-provider.sh": "9d6a2f7e90b1e9dc8f751d8a1729f9d81610a7a4dca0079610c1480c14a2ca35",
+    "/home/sanyue/projects/transfer-station/welfare/build-routes.sh": "f9a22f0d14e1df5fb64876224e22b61550958d04beccb25a06560602f7f4ff2c",
+    "/home/sanyue/projects/transfer-station/welfare/failover_drill.md": "acd70675277da03fe10d4da34b9f5a216641a0795740984f6ea7e96ab521aa70",
+    "/home/sanyue/projects/transfer-station/welfare/ui/index.html": "4bd946928e172eaff74d47e73e59e79241f8e516581a67fe2b3338bb9662284c",
+    "/home/sanyue/projects/transfer-station/welfare/ui/magpie_admin.py": "38bdc5bdfae7399feff86e01c33056ddbc48dd37b9fa9e145c255ce4c3eb5aa1",
+    "/home/sanyue/projects/transfer-station/welfare/ui/server.py": "07dda78edd8a205e7020ad635de5963c3db7711a87d23878eceed73c0a019b1e",
+    "/home/sanyue/projects/transfer-station/welfare/ui/welfare-ui.service": "0da66b0e8826cda348e4136c69d068133ad43c1c8eb73d4d89177ba86c4a5bc1"
+  },
+  "finalDocumentSha256": {
+    "/home/sanyue/projects/transfer-station/README.md": "bdfc335256ad11fce4e1d4ca6df4934d087021d285959d3376ffa5ac619b7af3",
+    "/home/sanyue/projects/transfer-station/contracts/api.md": "ce65c2b99e8e5630d542e6fd7364d0f728d560ea74ddb13ac9740836390a1eb3",
+    "/home/sanyue/projects/transfer-station/welfare/README.md": "acc84d24376fe7a9c1bc367ce96c16c86d44fcd28a7ae5279ace9e92d16e12cf",
+    "/home/sanyue/projects/transfer-station/welfare/failover_drill.md": "acd70675277da03fe10d4da34b9f5a216641a0795740984f6ea7e96ab521aa70",
+    "/home/sanyue/projects/transfer-station/本地编辑与远程部署.md": "4995ed3ef3f77d9d1279c1168c05b52b3067dd91e1267789df0bf2277dbd27c8",
+    "/home/sanyue/projects/transfer-station/阶段二-Windows部署与验收.md": "1a37f44ee39ccad70f0a8d2901a2c37c1bc22fce463539425518466c42fd5fdd",
+    "/home/sanyue/projects/transfer-station/生产手动发布与验收清单.md": "87d61eaa158ecb3cc93325fe21cb0154d34cf8b43f13d8d34b5e9563d54b085f"
+  },
+  "environment": {
+    "python": "3.12.3",
+    "python39": "AST_ONLY_NOT_DYNAMIC",
+    "node": "v24.22.3",
+    "packagesInstalled": false,
+    "isolation": "env -i; clean HOME/USERPROFILE; explicit PATH; LANG=C.UTF-8",
+    "order": [
+      "all140",
+      "copiedAdmin56",
+      "copiedGateway41On3439",
+      "staticPreDocs",
+      "node7",
+      "resultOnlyDocs",
+      "manifestPending",
+      "finalRunbook4",
+      "staticFinalDocs",
+      "manifestFinal"
+    ],
+    "port3439": "SERIAL_TEST_OWNED_ONLY"
+  },
+  "deduplicatedTestMethods": {
+    "total": 140,
+    "split": {
+      "test_deploy.py": 19,
+      "test_frontend.py": 3,
+      "test_gateway.py": 41,
+      "test_hybrid_provider.py": 17,
+      "test_magpie_admin.py": 56,
+      "test_runbook.py": 4
+    },
+    "skips": 0,
+    "nodeGroups": 7,
+    "nodeGroupsIncludedInFrontendMethods": 1,
+    "rerunsAreNotAdditionalMethods": true
+  },
+  "runs": {
+    "all": {
+      "home": "/tmp/tmp.C3TaXaXHSc",
+      "log": "/tmp/welfare-builder-closeout-cef5l8w4/all.log",
+      "exit": 0,
+      "logSha256": "f6593821faca1d1c78997fb5e57571dc04d0e00fd56b7bac864d717b78753927",
+      "command": "env -i HOME=/tmp/tmp.C3TaXaXHSc USERPROFILE=/tmp/tmp.C3TaXaXHSc PATH=/usr/local/bin:/usr/bin:/bin LANG=C.UTF-8 python3 -B -m unittest discover -s /home/sanyue/projects/transfer-station/tests -p 'test_*.py' -v",
+      "methods": 140,
+      "seconds": 46.239,
+      "split": {
+        "test_deploy.py": 19,
+        "test_frontend.py": 3,
+        "test_gateway.py": 41,
+        "test_hybrid_provider.py": 17,
+        "test_magpie_admin.py": 56,
+        "test_runbook.py": 4
+      },
+      "deployedHome": "/tmp/tmp.Jwj9oj0zMG",
+      "deployedServer": "/tmp/tmp.Jwj9oj0zMG/us-ops/welfare/ui/server.py",
+      "result": "OK",
+      "wrapper": "Subshell; umask 077; capture TEST_RC after test; exit with TEST_RC; do not exit parent terminal",
+      "outputRedirect": ">/tmp/welfare-builder-closeout-cef5l8w4/all.log 2>&1"
+    },
+    "copiedAdmin": {
+      "suite": "admin",
+      "home": "/tmp/tmp.WK4ofQz0mA",
+      "log": "/tmp/welfare-builder-closeout-cef5l8w4/copy-admin.log",
+      "exit": 0,
+      "deployedServer": "/tmp/tmp.Jwj9oj0zMG/us-ops/welfare/ui/server.py",
+      "logSha256": "a3cad98b15cd678ac8e7eaf890df82f6dcf41c20bd3088bee040e0510139313d",
+      "methods": 56,
+      "seconds": 1.797,
+      "result": "OK",
+      "port": "test-owned-random",
+      "command": "env -i HOME=/tmp/tmp.WK4ofQz0mA USERPROFILE=/tmp/tmp.WK4ofQz0mA PATH=/usr/local/bin:/usr/bin:/bin LANG=C.UTF-8 WELFARE_TEST_SERVER=/tmp/tmp.Jwj9oj0zMG/us-ops/welfare/ui/server.py python3 -B /home/sanyue/projects/transfer-station/tests/test_magpie_admin.py",
+      "outputRedirect": ">/tmp/welfare-builder-closeout-cef5l8w4/copy-admin.log 2>&1",
+      "countedAdditionalMethods": 0
+    },
+    "copiedGateway": {
+      "suite": "gateway",
+      "home": "/tmp/tmp.DZupAtj5TX",
+      "log": "/tmp/welfare-builder-closeout-cef5l8w4/copy-gateway.log",
+      "exit": 0,
+      "deployedServer": "/tmp/tmp.Jwj9oj0zMG/us-ops/welfare/ui/server.py",
+      "logSha256": "727cbcf285e2850b29c1fe4f2f3092d6229092f5c0ba4cef44b12ecf027f5836",
+      "methods": 41,
+      "seconds": 22.353,
+      "result": "OK",
+      "port": 3439,
+      "command": "env -i HOME=/tmp/tmp.DZupAtj5TX USERPROFILE=/tmp/tmp.DZupAtj5TX PATH=/usr/local/bin:/usr/bin:/bin LANG=C.UTF-8 WELFARE_TEST_SERVER=/tmp/tmp.Jwj9oj0zMG/us-ops/welfare/ui/server.py WELFARE_TEST_PORT=3439 python3 -B /home/sanyue/projects/transfer-station/tests/test_gateway.py",
+      "outputRedirect": ">/tmp/welfare-builder-closeout-cef5l8w4/copy-gateway.log 2>&1",
+      "countedAdditionalMethods": 0
+    },
+    "nativeNodeVm": {
+      "home": "/tmp/tmp.VkQs61Wd1j",
+      "log": "/tmp/welfare-builder-closeout-cef5l8w4/node.log",
+      "exit": 0,
+      "logSha256": "4b7243fc5d689930917576b66aa5fd61d710f726f5e6d1825c86e19fbf2424f3",
+      "groups": 7,
+      "includedInFrontendMethod": true,
+      "browserVisual": "NOT_RUN",
+      "command": "env -i HOME=/tmp/tmp.VkQs61Wd1j USERPROFILE=/tmp/tmp.VkQs61Wd1j PATH=/usr/local/bin:/usr/bin:/bin LANG=C.UTF-8 /usr/local/bin/node /home/sanyue/projects/transfer-station/tests/frontend_vm.js /home/sanyue/projects/transfer-station/welfare/ui/index.html",
+      "outputRedirect": ">/tmp/welfare-builder-closeout-cef5l8w4/node.log 2>&1",
+      "countedAdditionalMethods": 0
+    },
+    "staticPreDocs": {
+      "command": "python3 -I -B /tmp/welfare-builder-closeout-cef5l8w4/verify_closeout.py pre-docs",
+      "exit": 0,
+      "log": "/tmp/welfare-builder-closeout-cef5l8w4/checks-pre-docs.log",
+      "logSha256": "5890eec365b461260485977b123285055785693fae93e2b9f7973cb64b69ca31"
+    },
+    "finalRunbook": {
+      "home": "/tmp/tmp.Af7VfNU8sq",
+      "log": "/tmp/welfare-builder-closeout-cef5l8w4/runbook-final.log",
+      "exit": 0,
+      "logSha256": "44e479a80818d53ae223adaa692fb519de38879330e94ff69e21682a563f50be",
+      "methods": 4,
+      "seconds": 0.335,
+      "result": "OK",
+      "command": "env -i HOME=/tmp/tmp.Af7VfNU8sq USERPROFILE=/tmp/tmp.Af7VfNU8sq PATH=/usr/local/bin:/usr/bin:/bin LANG=C.UTF-8 python3 -B /home/sanyue/projects/transfer-station/tests/test_runbook.py",
+      "countedAdditionalMethods": 0
+    },
+    "staticFinalDocs": {
+      "command": "python3 -I -B /tmp/welfare-builder-closeout-cef5l8w4/verify_closeout.py final-docs",
+      "exit": 0,
+      "log": "/tmp/welfare-builder-closeout-cef5l8w4/checks-final-docs.log",
+      "logSha256": "c92c2e63409d97493423dfefe6cc233c78c20653e5718ec53d5126b3817ddcab",
+      "result": "PASS",
+      "countedAdditionalMethods": 0,
+      "auditScript": "/tmp/welfare-builder-closeout-cef5l8w4/verify_closeout.py",
+      "auditScriptSha256": "754c23c097ea28e3463a521b9b8431eeeef19cb7419a707714d71f58797916fa"
+    }
+  },
+  "reproduceFullCheckSingleSubshell": "# LOCAL Linux/已批准WSL；不是生产终端。子shell保留失败码，不退出用户交互终端。\n(\numask 077\nTEST_HOME=$(mktemp -d)\nTEST_LOG=$(mktemp /tmp/welfare-phase2-all.XXXXXXXX.log)\nTEST_RC=0\nenv -i HOME=\"$TEST_HOME\" USERPROFILE=\"$TEST_HOME\" \\\n PATH=/usr/local/bin:/usr/bin:/bin LANG=C.UTF-8 \\\n python3 -B -m unittest discover -s /home/sanyue/projects/transfer-station/tests -p 'test_*.py' -v \\\n >\"$TEST_LOG\" 2>&1 || TEST_RC=$?\nprintf 'TEST_EXIT=%s LOG=%s\\n' \"$TEST_RC\" \"$TEST_LOG\"\nexit \"$TEST_RC\"\n)\n",
+  "localDeploymentEvidence": {
+    "deployedHome": "/tmp/tmp.Jwj9oj0zMG",
+    "deployedServer": "/tmp/tmp.Jwj9oj0zMG/us-ops/welfare/ui/server.py",
+    "codeExactMatch": 8,
+    "syntheticRuntimeBytesMtimeModeUnchanged": 7,
+    "successfulDeploys": 7,
+    "sevenSuccessfulBackups": [
+      {
+        "path": "/tmp/tmp.Jwj9oj0zMG/us-backups/welfare-predeploy-20261130-074927-hc6xh9g1.tar.gz",
+        "sha256": "fe9ca69facff04e274478ff5bd76158f471a43c78ade53bf5691a16aaf11bba5",
+        "mode": "0600",
+        "scope": "SYNTHETIC_TEST_ARCHIVE_ONLY"
+      },
+      {
+        "path": "/tmp/tmp.Jwj9oj0zMG/us-backups/welfare-predeploy-20261130-074928-0e7pb_3t.tar.gz",
+        "sha256": "a4e6480ddbfe989d9afa1bcf6f4502a8931076969a665bdc717e418d8f268af7",
+        "mode": "0600",
+        "scope": "SYNTHETIC_TEST_ARCHIVE_ONLY"
+      },
+      {
+        "path": "/tmp/tmp.Jwj9oj0zMG/us-backups/welfare-predeploy-20261130-074928-_50b7cfm.tar.gz",
+        "sha256": "1f462bf489b5439a0be03a7fecfac182fa8f069c1da33d8594c523c281d3b967",
+        "mode": "0600",
+        "scope": "SYNTHETIC_TEST_ARCHIVE_ONLY"
+      },
+      {
+        "path": "/tmp/tmp.Jwj9oj0zMG/us-backups/welfare-predeploy-20261130-074929-61f3qhw2.tar.gz",
+        "sha256": "d16fa1e97a4d96a8f980e636300be42755ec9a3c53e689c4b5906992cc918ce1",
+        "mode": "0600",
+        "scope": "SYNTHETIC_TEST_ARCHIVE_ONLY"
+      },
+      {
+        "path": "/tmp/tmp.Jwj9oj0zMG/us-backups/welfare-predeploy-20261130-074929-fnkans4t.tar.gz",
+        "sha256": "2dee6ce42d48d7210250eac3488336e57ce70e5b31796efbf5dfaf43f030419f",
+        "mode": "0600",
+        "scope": "SYNTHETIC_TEST_ARCHIVE_ONLY"
+      },
+      {
+        "path": "/tmp/tmp.Jwj9oj0zMG/us-backups/welfare-predeploy-20261130-074929-qmuj_525.tar.gz",
+        "sha256": "6d48a6d4600ffd589b00f318159793a4a364e492001378b57b9c8ae9eb012563",
+        "mode": "0600",
+        "scope": "SYNTHETIC_TEST_ARCHIVE_ONLY"
+      },
+      {
+        "path": "/tmp/tmp.Jwj9oj0zMG/us-backups/welfare-predeploy-20261130-074930-6g60m1b8.tar.gz",
+        "sha256": "42cf1fc076c16d22a01ee1886bd0a1eb8de2ea3031cab738147c843e974ddf78",
+        "mode": "0600",
+        "scope": "SYNTHETIC_TEST_ARCHIVE_ONLY"
+      }
+    ],
+    "backupRetention": "BLOCKED_KEEP_ALL_NOT_FIVE",
+    "ownedCleanup": {
+      "port3439": "FREE",
+      "copiedServer": "EXITED",
+      "temporaryAuth": "REMOVED"
+    },
+    "syntheticDeployBackupHomes": [
+      {
+        "home": "/tmp/tmp.2o8CJx6jdl",
+        "backupDirectory": "/tmp/tmp.2o8CJx6jdl/us-backups",
+        "archivePaths": [
+          "/tmp/tmp.2o8CJx6jdl/us-backups/welfare-predeploy-20261130-074913-5wi1w607.tar.gz"
+        ],
+        "incompleteFaultInjectionArtifactsMayExist": true
+      },
+      {
+        "home": "/tmp/tmp.3L99vpizrR",
+        "backupDirectory": "/tmp/tmp.3L99vpizrR/us-backups",
+        "archivePaths": [
+          "/tmp/tmp.3L99vpizrR/us-backups/welfare-predeploy-20261130-074913-4chbkr1r.tar.gz"
+        ],
+        "incompleteFaultInjectionArtifactsMayExist": true
+      },
+      {
+        "home": "/tmp/tmp.Bf4mnQbnDC",
+        "backupDirectory": "/tmp/tmp.Bf4mnQbnDC/us-backups",
+        "archivePaths": [
+          "/tmp/tmp.Bf4mnQbnDC/us-backups/welfare-predeploy-20261130-074930-1rf85pcx.tar.gz",
+          "/tmp/tmp.Bf4mnQbnDC/us-backups/welfare-predeploy-20261130-074930-5rxe01f3.tar.gz",
+          "/tmp/tmp.Bf4mnQbnDC/us-backups/welfare-predeploy-20261130-074930-71vscar7.tar.gz",
+          "/tmp/tmp.Bf4mnQbnDC/us-backups/welfare-predeploy-20261130-074930-v8hyn7bh.tar.gz"
+        ],
+        "incompleteFaultInjectionArtifactsMayExist": true
+      },
+      {
+        "home": "/tmp/tmp.IBPrGcdFc2",
+        "backupDirectory": "/tmp/tmp.IBPrGcdFc2/us-backups",
+        "archivePaths": [
+          "/tmp/tmp.IBPrGcdFc2/us-backups/welfare-predeploy-20300101-000000-56uqz6vb.tar.gz",
+          "/tmp/tmp.IBPrGcdFc2/us-backups/welfare-predeploy-20300101-000000-n60k6gmr.tar.gz"
+        ],
+        "incompleteFaultInjectionArtifactsMayExist": true
+      },
+      {
+        "home": "/tmp/tmp.Jwj9oj0zMG",
+        "backupDirectory": "/tmp/tmp.Jwj9oj0zMG/us-backups",
+        "archivePaths": [
+          "/tmp/tmp.Jwj9oj0zMG/us-backups/welfare-predeploy-20261130-074927-hc6xh9g1.tar.gz",
+          "/tmp/tmp.Jwj9oj0zMG/us-backups/welfare-predeploy-20261130-074928-0e7pb_3t.tar.gz",
+          "/tmp/tmp.Jwj9oj0zMG/us-backups/welfare-predeploy-20261130-074928-_50b7cfm.tar.gz",
+          "/tmp/tmp.Jwj9oj0zMG/us-backups/welfare-predeploy-20261130-074929-61f3qhw2.tar.gz",
+          "/tmp/tmp.Jwj9oj0zMG/us-backups/welfare-predeploy-20261130-074929-fnkans4t.tar.gz",
+          "/tmp/tmp.Jwj9oj0zMG/us-backups/welfare-predeploy-20261130-074929-qmuj_525.tar.gz",
+          "/tmp/tmp.Jwj9oj0zMG/us-backups/welfare-predeploy-20261130-074930-6g60m1b8.tar.gz"
+        ],
+        "incompleteFaultInjectionArtifactsMayExist": false
+      },
+      {
+        "home": "/tmp/tmp.KXk86NUOxJ",
+        "backupDirectory": "/tmp/tmp.KXk86NUOxJ/us-backups",
+        "archivePaths": [
+          "/tmp/tmp.KXk86NUOxJ/us-backups/welfare-predeploy-20261130-074913-skc1lgti.tar.gz"
+        ],
+        "incompleteFaultInjectionArtifactsMayExist": true
+      },
+      {
+        "home": "/tmp/tmp.Nc2V5ZpQRK",
+        "backupDirectory": "/tmp/tmp.Nc2V5ZpQRK/us-backups",
+        "archivePaths": [
+          "/tmp/tmp.Nc2V5ZpQRK/us-backups/welfare-predeploy-20261130-074931-0ztjv7j3.tar.gz"
+        ],
+        "incompleteFaultInjectionArtifactsMayExist": true
+      },
+      {
+        "home": "/tmp/tmp.NjD732Nc81",
+        "backupDirectory": "/tmp/tmp.NjD732Nc81/us-backups",
+        "archivePaths": [
+          "/tmp/tmp.NjD732Nc81/us-backups/welfare-predeploy-20261130-074926-k87__bh_.tar.gz"
+        ],
+        "incompleteFaultInjectionArtifactsMayExist": true
+      },
+      {
+        "home": "/tmp/tmp.ObG4dN0eqp",
+        "backupDirectory": "/tmp/tmp.ObG4dN0eqp/us-backups",
+        "archivePaths": [
+          "/tmp/tmp.ObG4dN0eqp/us-backups/welfare-predeploy-20261130-074931-qfg9mqor.tar.gz",
+          "/tmp/tmp.ObG4dN0eqp/us-backups/welfare-predeploy-20261130-074931-s_92n94j.tar.gz"
+        ],
+        "incompleteFaultInjectionArtifactsMayExist": true
+      },
+      {
+        "home": "/tmp/tmp.Uteyjo6eNH",
+        "backupDirectory": "/tmp/tmp.Uteyjo6eNH/us-backups",
+        "archivePaths": [
+          "/tmp/tmp.Uteyjo6eNH/us-backups/welfare-predeploy-20261130-074915-bgw5txu8.tar.gz"
+        ],
+        "incompleteFaultInjectionArtifactsMayExist": true
+      },
+      {
+        "home": "/tmp/tmp.Y6sSl12eX7",
+        "backupDirectory": "/tmp/tmp.Y6sSl12eX7/us-backups",
+        "archivePaths": [
+          "/tmp/tmp.Y6sSl12eX7/us-backups/welfare-predeploy-20261130-074913-c5ylpllc.tar.gz"
+        ],
+        "incompleteFaultInjectionArtifactsMayExist": true
+      },
+      {
+        "home": "/tmp/tmp.g0mSGkzwES",
+        "backupDirectory": "/tmp/tmp.g0mSGkzwES/us-backups",
+        "archivePaths": [
+          "/tmp/tmp.g0mSGkzwES/us-backups/welfare-predeploy-20261130-074915-b54o9_32.tar.gz"
+        ],
+        "incompleteFaultInjectionArtifactsMayExist": true
+      },
+      {
+        "home": "/tmp/tmp.mGRxne09yH",
+        "backupDirectory": "/tmp/tmp.mGRxne09yH/us-backups",
+        "archivePaths": [
+          "/tmp/tmp.mGRxne09yH/us-backups/welfare-predeploy-20261130-074913-p8a0intx.tar.gz"
+        ],
+        "incompleteFaultInjectionArtifactsMayExist": true
+      },
+      {
+        "home": "/tmp/tmp.pfOZdcZ6k3",
+        "backupDirectory": "/tmp/tmp.pfOZdcZ6k3/us-backups",
+        "archivePaths": [
+          "/tmp/tmp.pfOZdcZ6k3/us-backups/welfare-predeploy-20261130-074926-vk2urzqs.tar.gz"
+        ],
+        "incompleteFaultInjectionArtifactsMayExist": true
+      }
+    ],
+    "otherRetainedSyntheticBackupHomes": {
+      "PROVIDER_BACKUP_HOME": [
+        "/tmp/welfare-test-11kfjt94",
+        "/tmp/welfare-test-dbavwxuo",
+        "/tmp/welfare-test-egrb8wgf",
+        "/tmp/welfare-test-lj3m3ujg",
+        "/tmp/welfare-test-lybqwfbt",
+        "/tmp/welfare-test-ojz134n1",
+        "/tmp/welfare-test-q00_qbmi",
+        "/tmp/welfare-test-qhykqhxu"
+      ],
+      "HYBRID_BACKUP_HOME": [
+        "/tmp/welfare-admin-synthetic-gm1pnpwn",
+        "/tmp/welfare-admin-synthetic-iu4nhmzw",
+        "/tmp/welfare-admin-synthetic-lnl1lxo6",
+        "/tmp/welfare-admin-synthetic-m2sa41im",
+        "/tmp/welfare-admin-synthetic-nfy7qyvm",
+        "/tmp/welfare-admin-synthetic-p89sgifw",
+        "/tmp/welfare-admin-synthetic-p9v69xqr",
+        "/tmp/welfare-admin-synthetic-s97qvi1r",
+        "/tmp/welfare-admin-synthetic-sq8rcc4d",
+        "/tmp/welfare-admin-synthetic-t7dqj46z",
+        "/tmp/welfare-admin-synthetic-yl9a5u9k",
+        "/tmp/welfare-admin-synthetic-yoebr9sy"
+      ],
+      "HELPER_BACKUP_HOME": [
+        "/tmp/welfare-helper-retained-2jcmc76a",
+        "/tmp/welfare-helper-retained-5wecke7i",
+        "/tmp/welfare-helper-retained-6x0t4lf_",
+        "/tmp/welfare-helper-retained-utvu_5b8"
+      ],
+      "RUNBOOK_BACKUP_HOME": [
+        "/tmp/welfare-runbook-retained-2x26ssla",
+        "/tmp/welfare-runbook-retained-33xgku_x",
+        "/tmp/welfare-runbook-retained-euer8ngc",
+        "/tmp/welfare-runbook-retained-g32fi7h1",
+        "/tmp/welfare-runbook-retained-ggpb0hl0",
+        "/tmp/welfare-runbook-retained-l8z246sz",
+        "/tmp/welfare-runbook-retained-ld8b81fi",
+        "/tmp/welfare-runbook-retained-y_4k1pnl"
+      ]
+    }
+  },
+  "staticEvidence": {
+    "bashScripts": 3,
+    "gitDiffCheck": "PASS",
+    "python39AstFiles": 8,
+    "runbookBashBlocks": 13,
+    "runbookPythonHeredocs": 9,
+    "realProductionBlocksExecuted": false,
+    "inlineJsSyntax": "PASS",
+    "provenanceJson": "PASS",
+    "frozenSchemaSha256": "46375916669e0ce008206bc77ce01761022570d6868a8411f1c449ff5f8314b1",
+    "service": "HEAD_BYTES_UNCHANGED_STATIC_ONLY",
+    "tunnelBat": "EXACT_MANUAL_EXAMPLE_STATIC_ONLY",
+    "frontendViews": 6,
+    "concurrentRmw": "6_THREADS_18_COMBINATIONS_RETAINED"
+  },
+  "existingIndependentStaticReview": {
+    "status": "CLOSED_PER_EXISTING_ORIGINAL_PLANNER_READONLY_RECEIPT",
+    "source": "Caller handoff; not a new review or independent dynamic execution by this builder",
+    "items": [
+      "Shared member normalization validated before any Provider rm",
+      "Write ownership depends on managed rather than readOnly",
+      "Seven/eight-file old baseline rollback and private isolation of added module",
+      "rm exit 124 gives sanitized 503; other definite nonmissing nonzero keeps frozen 502",
+      "Self-check subshell preserves status 0/37 and parent terminal"
+    ]
+  },
+  "history": {
+    "checkpoints": [
+      {
+        "methods": 134,
+        "seconds": 45.537,
+        "log": "/tmp/welfare-phase2-final-all.suKjuFRa.log",
+        "logSha256": "e9902569ca7a21fee1be669b035e3f467ec73b5bb7b7f211d2cb7d92eb936f6c",
+        "deployedHome": "/tmp/tmp.T77tPeecjY",
+        "status": "HISTORICAL_NOT_CURRENT",
+        "countedAdditionalMethods": 0
+      },
+      {
+        "methods": 140,
+        "seconds": 46.042,
+        "log": "/tmp/welfare-review-final-all.TQzEuMtE.log",
+        "logSha256": "51208274ab90875c1024dc0ce0c0f5b19de560a7a96cf799d1148a14f41a3571",
+        "deployedHome": "/tmp/tmp.4f8Yzh8aCe",
+        "status": "HISTORICAL_NOT_CURRENT",
+        "countedAdditionalMethods": 0
+      }
+    ],
+    "prior198ArtifactCount": 198,
+    "prior198Index": {
+      "path": "/tmp/welfare-review-prior-backups.9WqGPxY4.json",
+      "sha256": "c7605c7742b364b49733358e9145f58dadc0e1a433a71230e33d8b1e9e127b4e",
+      "count": 198
+    },
+    "priorLatestArtifactsUnchanged": 9,
+    "olderSevenBackupHomes": [
+      "/tmp/tmp.kVd7oYk2W4",
+      "/tmp/tmp.XX1Lhx4YbZ",
+      "/tmp/tmp.T77tPeecjY",
+      "/tmp/tmp.4f8Yzh8aCe"
+    ],
+    "earlyExplorationAuditCaveat": "Earlier TemporaryDirectory teardown removed some then-new synthetic Provider backups. Later retention fix does not erase this history. Current full/copy/runbook homes and fault-injection artifacts retained."
+  },
+  "notRun": [
+    "Actual browser visual acceptance",
+    "Windows native BAT and tunnel",
+    "Python 3.9 dynamic execution",
+    "Independent dynamic acceptance",
+    "Real production deploy and native privilege acceptance",
+    "Real CLI/admin/supplier/paid inference",
+    "Remote snapshot pull and service mutation"
+  ],
+  "releaseLimits": {
+    "browser": "Earlier Safe Browsing disabling script rejected before write/start. No retry, alternate route or browser launch this round.",
+    "productionVersion": "UNVERIFIED_USER_BRACKETS_UNFILLED",
+    "adminKeysGroups": "Explicit backend + literal loopback URL + private dedicated identity + exact source-schema digest gate",
+    "providerPath": "Existing providers.env + add-provider.sh / magpie provider rm only",
+    "unprovenProviderCombinations": "Native anthropic/gemini, explicit models, existing Key/URL/protocol/models replacement stay 503 before native writes; STUB proves no production support",
+    "forbiddenFallbacks": "No invented CLI flags, rm-readd or masked Provider admin bundle rewrite",
+    "remoteEntry": "REMOTE_WRITE_BLOCKED",
+    "crossFileCrossSystemTransaction": "NOT_PROVEN",
+    "privilegedNativeArgvVisibility": "RESIDUAL_MANUAL_ACCEPTANCE_REQUIRED"
+  },
+  "preservation": {
+    "sourceFilesUnchangedFromTakeover": 21,
+    "oldV3UserDeletion": "PRESERVED",
+    "untrackedRemotePrompt": "NOT_OPENED_OR_EDITED_STAT_UNCHANGED",
+    "serviceAndBat": "UNCHANGED_THIS_CLOSEOUT",
+    "backupDeletionOrWholeFakeHomeRemoval": "NOT_RUN",
+    "existingUserDiffs": "PRESERVED"
+  },
+  "auditSupport": {
+    "directory": "/tmp/welfare-builder-closeout-cef5l8w4",
+    "baseline": "/tmp/welfare-builder-closeout-cef5l8w4/baseline.json",
+    "baselineSha256": "e30859604672839f06a86ac41b6965ad52eb62aa34f34798ba05b88a060bcc21",
+    "finalStaticStructuredReport": "/tmp/welfare-builder-closeout-cef5l8w4/checks-final-docs-result.json",
+    "finalStaticStructuredReportSha256": "2d579d5f767a56135a8b5a741afb0ca65b63df8fccea64738b81c6243bff6ec9",
+    "nonTestDiagnostic": "Initial log extraction assumed SEVEN_DEPLOYS at column 1 and exited 1. Verbose log prefix inspected; extraction corrected once. Full tests already exit 0; no source/test edit."
+  }
+}

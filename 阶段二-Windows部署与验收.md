@@ -1,4 +1,20 @@
-# 阶段二：Windows 手工部署与验收
+# 当前门禁：受限本地阶段二，Windows / 真实部署未验
+
+> **下方折叠的旧手册整份历史作废，不是当前操作指令。** 其中旧 `env` / `meta` / `FORCE`、签到接口验收、SSH 上传/覆盖/回滚/重启代码和 Git 提交建议全部不适用于本轮；不要复制执行。旧 722/69/259 等数字只保留为历史记录，不能算本轮测试或当前 v4.3 验收。
+
+- 当前分支 `feat/remote-pool-gateway`，在 `e3b2771` 上继续本地增量；不回退、不 stage/commit/push，不动用户删除与未跟踪提示词。
+- 当前唯一逻辑为 `deploy-welfare.sh`，只允许 Linux 的 `--local-target` 假 HOME 模拟。`deploy-welfare.bat` 已改为 Git Bash / WSL 选择、参数/退出码薄壳；默认真实入口与 `pull` 非零 `REMOTE_WRITE_BLOCKED`，不是下方旧默认上传流程。
+- 备份完整验证、旧签到归档、白名单 cp、运行态不覆盖、语法/import、systemd 静态检查与自有 3439 STUB 由 `tests/test_deploy.py` 验证。七次模拟必须保留七份；超过五份 `BACKUP_RETENTION_BLOCKED`，不裁剪/删除/隐藏，五份要求未完成。
+- 成功标记仅为 `API_VERIFY_OK scope=LOCAL_STUB port=3439`，`LOCAL_DEPLOY_SIM=PARTIAL`；service 只有 `SYSTEMD_STATIC=PASS/SKIP`。没有总体 `VERIFY_OK`、没有远端安装/reload/restart 或真实 3431/3439 验收。
+- 新 `welfare-ui.bat` 只有纯 SSH 本地转发源文本，没有远端启动或杀进程；本轮未运行，当前机禁止跨机。旧依靠关窗重启远端进程的建议已作废。
+- 阶段二已在原 index 把第五视图替换为统一密钥，仍六视图/原双主题；签到调用已移除。Provider 仅受控本地草稿/OpenAI 缺失对象新建/确认移除；三协议/models/已有配置原生替换仍 503。Keys/Groups 仅显式服务端 admin 门禁开放，默认真实关闭。mock/源码不证明实际生产版本；浏览器视觉、Windows 及真实部署均未通过。
+- 当前用户手动发布、私有备份、无 TTY/服务/隧道及明确选包回滚的独立清单为 `生产手动发布与验收清单.md`，真实命令本轮未执行；它不恢复下方旧稿效力。
+- Windows CMD、Git Bash/WSL 传参/退出码、OpenSSH 隧道与 NTFS ACL 本机仅静态核对，**均未动态实测**。本地 Linux 命令、分项门禁及回滚范围以 [本地编辑与远程部署.md](本地编辑与远程部署.md) 和 [contracts/api.md](contracts/api.md) 为准。
+
+<details>
+<summary>历史作废全文：仅供追溯，所有命令与验收标准均不得用于当前执行</summary>
+
+# 历史：阶段二 Windows 手工部署与验收（已作废）
 
 ## 1. 交付状态与边界
 
@@ -563,3 +579,5 @@ git -c user.useConfigOnly=true commit -m "feat: refresh check-in console and doc
 - **A 最终独立前端复验：复用未改的原 259 断言，259/259 通过，`failures=[]`。** 包括隔离临时 `HOME` / `WELFARE_DIR`、stub + 预加载 guard 下最终复制版 `server.py` 的真实 `__main__` 根服务 **16/16**，覆盖鉴权 200/401、恶意 Host 403、token 注入及六视图；16 项属于 259 项之内，不额外累加。
 - 上述数值是各自的断言/检查项统计，不是独立业务用例数，也不将不同报告简单相加作为去重后的业务覆盖数。queued-close 只是本地时序条件模型，不代表原生浏览器调度或完整键盘/焦点实测；这些本地检查没有执行 SSH、部署、真实回滚、真实公益站请求、浏览器或 Windows CMD 动态运行。
 - 主控已核对最终本地汇总、短日志及固定源码 SHA；临时产物由各自 owner 按精确路径清理，可能不再可用，不作为仓库永久存在或可重跑的测试入口。
+
+</details>
